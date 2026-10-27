@@ -213,3 +213,10 @@ jobs:
           if [ "$failed" = "1" ]; then
             exit 1
           fi
+
+      # The step above only compares status codes. A gateway regression can also
+      # answer 200 with another tool's page, or present another site's
+      # certificate, so check that every domain serves its own application.
+      - name: Verify every domain serves its own application
+        if: always()
+        run: bash scripts/check-ifqm-sites.sh

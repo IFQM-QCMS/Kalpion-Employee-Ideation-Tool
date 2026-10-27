@@ -1,0 +1,41 @@
+name: Monitor IFQM sites
+
+# Outside-in check that all four IFQM domains (Skills, DWM, Kalpion, OctaQube)
+# serve their own application with a valid certificate. The shared gateway has
+# repeatedly started serving one site's config/certificate for every domain; this
+# is how that gets noticed in minutes instead of from a user report.
+#
+# Read-only: it only makes HTTPS requests. A failed run is the alert - GitHub
+# emails the people watching this repository's Actions failures.
+# GitHub's schedule is best-effort, so runs can be a few minutes late.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check all four domains
+        run: bash scripts/check-ifqm-sites.sh
+
+      # Optional: set the ALERT_WEBHOOK_URL repository secret (a Slack-compatible
+      # incoming webhook, which Teams/Google Chat bridges also accept) to be
+      # messaged as well. Without it, the failed run is the only alert.
+      - name: Send alert
+        if: failure() && env.ALERT_WEBHOOK_URL != ''
+        run: |
+          curl -s -X POST -H 'Content-Type: application/json' \
+            -d "{\"text\":\"IFQM site check FAILED: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
+            "$ALERT_WEBHOOK_URL"
