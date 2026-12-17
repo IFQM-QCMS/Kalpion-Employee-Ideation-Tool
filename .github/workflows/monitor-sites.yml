@@ -1,9 +1,9 @@
-name: Monitor IFQM sites
+name: Monitor Kalpion
 
-# Outside-in check that all four IFQM domains (Skills, DWM, Kalpion, OctaQube)
-# serve their own application with a valid certificate. The shared gateway has
-# repeatedly started serving one site's config/certificate for every domain; this
-# is how that gets noticed in minutes instead of from a user report.
+# Outside-in check that kalpion.ifqm.org.in serves Kalpion with a valid
+# certificate. Kalpion runs on its own server (kalpion-prod) since 2026-12-17;
+# the other IFQM tools are monitored by their own repositories, so their
+# problems never raise alerts here.
 #
 # Read-only: it only makes HTTPS requests. A failed run is the alert - GitHub
 # emails the people watching this repository's Actions failures.
@@ -27,8 +27,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check all four domains
-        run: bash scripts/check-ifqm-sites.sh
+      - name: Check kalpion.ifqm.org.in
+        run: bash scripts/check-ifqm-sites.sh kalpion
 
       # Optional: set the ALERT_WEBHOOK_URL repository secret (a Slack-compatible
       # incoming webhook, which Teams/Google Chat bridges also accept) to be
@@ -37,5 +37,5 @@ jobs:
         if: failure() && env.ALERT_WEBHOOK_URL != ''
         run: |
           curl -s -X POST -H 'Content-Type: application/json' \
-            -d "{\"text\":\"IFQM site check FAILED: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
+            -d "{\"text\":\"Kalpion site check FAILED: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
             "$ALERT_WEBHOOK_URL"
