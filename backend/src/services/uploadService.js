@@ -80,6 +80,10 @@ export async function upload(db, slug, user, { ideaId, section, file }) {
 
   const ext = path.extname(file.originalname).slice(1).toLowerCase();
   if (!ALLOWED_EXT.includes(ext)) throw badRequest('File type not allowed.');
+  // GTM-028: the name was the only check, so a web page renamed notes.pdf was stored as a PDF.
+  if (!contentMatchesExtension(file.buffer, ext)) {
+    throw badRequest(`That file is not really a .${ext} file. Upload the original document.`);
+  }
 
   const dir = await tenantUploadDir(slug);
 
@@ -107,6 +111,27 @@ export async function upload(db, slug, user, { ideaId, section, file }) {
   );
 
   return { safeName, filename: file.originalname };
+}
+
+/** Do the first bytes of the file agree with what its name claims it is? */
+export function contentMatchesExtension(buf, ext) {
+  if (!buf || !buf.length) return false;
+  const starts = (...bytes) => bytes.every((b, i) => buf[i] === b);
+  switch (ext) {
+    case 'pdf': return buf.subarray(0, 1024).toString('latin1').includes('%PDF-');
+    case 'png': return starts(0x89, 0x50, 0x4e, 0x47);
+    case 'jpg': case 'jpeg': return starts(0xff, 0xd8, 0xff);
+    case 'gif': return starts(0x47, 0x49, 0x46, 0x38);
+    // Office Open XML is a zip; the legacy formats are OLE compound files.
+    case 'xlsx': case 'docx': return starts(0x50, 0x4b, 0x03, 0x04);
+    case 'xls': case 'doc': return starts(0xd0, 0xcf, 0x11, 0xe0);
+    case 'csv': {
+      const head = buf.subarray(0, 4096);
+      if (head.includes(0)) return false; // binary
+      return !/^\s*</.test(head.toString('utf8').replace(/^\uFEFF/, '')); // markup, not data
+    }
+    default: return false;
+  }
 }
 
 // Extension content type. We serve a fixed type from this map rather than sniffing the

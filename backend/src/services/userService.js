@@ -8,7 +8,9 @@ import { assertPasswordStrength } from './authService.js';
 import { randomTempPassword } from './userImportService.js';
 import {
   indexUser, deindexUser, isUsername, claimUsername, usernameAvailable, releaseUsername,
+  normalizePhone,
 } from './directoryService.js';
+import { masterDb } from '../database/master.js';
 import logger from '../utils/logger.js';
 
 // Role sets used across create/update/managers (mirrors the PHP literals).
@@ -101,11 +103,18 @@ const firstCharUpper = (s) => (s ? s.charAt(0).toUpperCase() : '');
 /** GET action=list - search users (excludes self), LIMIT 20. */
 export async function list(db, actor, q) {
   const like = `%${String(q || '').trim()}%`;
+  /*
+   * GTM-023. This is the people-picker (co-suggesters, committee). It handed every employee
+   * every colleague's email address, and let them search by it. A name, employee ID,
+   * department and role is all a picker needs; an administrator still gets the address.
+   * Deactivated accounts cannot be named on anything, so they are not offered.
+   */
+  const isAdmin = ['admin', 'super_admin'].includes(actor.role);
   const [rows] = await db.execute(
-    `SELECT id, employee_id, name, department, email, role, avatar_initials
-       FROM users WHERE (name LIKE ? OR employee_id LIKE ? OR email LIKE ?)
-       AND id != ? LIMIT 20`,
-    [like, like, like, actor.id]
+    `SELECT id, employee_id, name, department, ${isAdmin ? 'email, ' : ''}role, avatar_initials
+       FROM users WHERE (name LIKE ? OR employee_id LIKE ?${isAdmin ? ' OR email LIKE ?' : ''})
+       AND id != ? AND status = 'active' LIMIT 20`,
+    isAdmin ? [like, like, like, actor.id] : [like, like, actor.id]
   );
   return { success: true, users: rows };
 }
@@ -277,6 +286,12 @@ export async function createUser(db, actor, body, tenant = null) {
     [email, email, employeeId, username, username]
   );
   if (dup.length) throw new ApiError(409, 'That email, username or employee ID is already in use.');
+  await assertIdentifiersFree(db, tenant, { email, phone });
+  if (managerId) {
+    // A manager id that names nobody reached the foreign key and came back as a bare 500.
+    const [[mgr] = []] = await db.execute("SELECT id FROM users WHERE id = ? AND status = 'active'", [managerId]);
+    if (!mgr) throw badRequest('The manager you picked is not an active user in this organisation.');
+  }
 
   // A username is unique across the whole platform, so this cannot be answered from the
   // tenant's own table - the name may be held by another customer.
@@ -394,8 +409,17 @@ export async function updateUser(db, actor, id, body, tenant = null) {
   // there; typing one in is still validated like any other explicit phone edit.
   if (!phone) {
     if (target.phone) throw badRequest('A mobile number is required for every user.');
-  } else if (!isValidPhone(phone)) {
+  } else if (phone !== String(target.phone || '') && !isValidPhone(phone)) {
+    // Validated when it changes - a number already on file must not block an unrelated edit.
     throw badRequest('Enter a valid mobile number, including the country or area code.');
+  }
+  if (phone && phone !== String(target.phone || '')) {
+    await assertIdentifiersFree(db, tenant, { phone }, id);
+  }
+  if (managerId) {
+    if (managerId === id) throw badRequest('A user cannot report to themselves.');
+    const [[mgr] = []] = await db.execute("SELECT id FROM users WHERE id = ? AND status = 'active'", [managerId]);
+    if (!mgr) throw badRequest('The manager you picked is not an active user in this organisation.');
   }
 
   const initials = avatarInitials(name) || firstCharUpper(name);
@@ -651,7 +675,19 @@ export async function updateProfile(db, actor, body) {
       WHERE u.id = ? LIMIT 1`,
     [actor.id]
   );
-  return { success: true, message: 'Profile updated.', user: fresh || null };
+  // GTM-006: `u.*` carried the password hash (and every other secret column) to the browser.
+  return { success: true, message: 'Profile updated.', user: fresh ? publicUser(fresh) : null };
+}
+
+// Columns that never leave the server, whoever is asking.
+const SECRET_USER_COLUMNS = ['password_hash', 'password_changed_at', 'sessions_invalid_before',
+  'reset_token', 'reset_token_hash', 'reset_expires', 'otp_hash', 'otp_code'];
+export function publicUser(row) {
+  const out = { ...row };
+  for (const k of Object.keys(out)) {
+    if (SECRET_USER_COLUMNS.includes(k) || /hash|token|secret/i.test(k)) delete out[k];
+  }
+  return out;
 }
 
 const digitsOf = (v) => String(v || '').replace(/\D/g, '');
@@ -748,11 +784,50 @@ function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+/*
+ * GTM-013 / GTM-014. Sign-in finds the organisation from the identifier alone, so an email or
+ * mobile number may belong to one account on the whole platform. An address already used by
+ * another organisation was accepted (and sign-in then picked one of the two), and two people
+ * in one organisation could share a number - phone sign-in then always found the first.
+ */
+export async function assertIdentifiersFree(db, tenant, { email = '', phone = '' } = {}, exceptUserId = 0) {
+  const phoneKey = normalizePhone(phone);
+  if (phoneKey) {
+    const [[same] = []] = await db.execute(
+      `SELECT id FROM users
+        WHERE status = 'active' AND id <> ?
+          AND REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone,' ',''),'-',''),'+',''),'(',''),')','') LIKE ?
+        LIMIT 1`,
+      [Number(exceptUserId) || 0, `%${phoneKey}`]);
+    if (same) throw new ApiError(409, 'That mobile number already belongs to another user in this organisation.');
+  }
+  if (!tenant?.id) return;
+  const keys = [email ? String(email).toLowerCase() : null, phoneKey || null].filter(Boolean);
+  if (!keys.length) return;
+  let rows = [];
+  try {
+    [rows] = await masterDb().query(
+      'SELECT identifier, id_type FROM login_directory WHERE identifier IN (?) AND tenant_id <> ?',
+      [keys, tenant.id]);
+  } catch { return; } // the registry is best-effort here, as it is in indexUser
+  if (rows.length) {
+    const what = rows[0].id_type === 'phone' ? 'mobile number' : 'email address';
+    throw new ApiError(409,
+      `That ${what} is already registered to a Kalpion account in another organisation. `
+      + 'Each person signs in with their own unique email and mobile number.');
+  }
+}
+
 /** Loose on formatting, strict on substance. */
 export function isValidPhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
-  return /^[0-9+\-\s()]{7,20}$/.test(String(phone || '').trim())
-    && digits.length >= 10 && digits.length <= 15;
+  if (!(/^[0-9+\-\s()]{7,20}$/.test(String(phone || '').trim())
+    && digits.length >= 10 && digits.length <= 15)) return false;
+  // An Indian mobile (bare 10 digits, or 91 + 10) starts with 6, 7, 8 or 9 - "1234567890"
+  // is not a number anybody can be reached on.
+  if (digits.length === 10) return /^[6-9]/.test(digits);
+  if (digits.length === 12 && digits.startsWith('91')) return /^91[6-9]/.test(digits);
+  return true;
 }
 
 export default {

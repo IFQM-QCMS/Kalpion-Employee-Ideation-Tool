@@ -4,6 +4,7 @@ import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
 import { settingsApi } from '../services/api';
 import { fmtDate, fmtDateTime } from '../utils/helpers';
+import { PageHeader } from '../components/UI';
 
 // The organisation's own billing page.
 
@@ -93,7 +94,7 @@ export default function BillingPage() {
   const gw = data.gateway || {};
 
   if (!sub) {
-    return <div className="card"><div className="empty-state">{t('bill.none')}</div></div>;
+    return (<><PageHeader title={t('bill.title')} subtitle={t('bill.sub')} /><div className="card"><div className="empty-state">{t('bill.none')}</div></div></>);
   }
 
   // Three different messages, because they call for three different actions.
@@ -109,12 +110,7 @@ export default function BillingPage() {
 
   return (
     <>
-      <div style={{ marginBottom: 18 }}>
-        <h1 style={{ fontSize: 26, fontWeight: 800, color: 'var(--heading)', margin: 0, letterSpacing: '-.5px' }}>
-          {t('bill.title')}
-        </h1>
-        <div style={{ fontSize: 13, color: 'var(--subtle)', marginTop: 4 }}>{t('bill.sub')}</div>
-      </div>
+      <PageHeader title={t('bill.title')} subtitle={t('bill.sub')} />
 
       {banner && (
         <div style={{

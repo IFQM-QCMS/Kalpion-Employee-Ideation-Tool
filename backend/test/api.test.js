@@ -264,7 +264,12 @@ test('tenant admins cannot reach platform endpoints', async () => {
 test('suspending a tenant blocks its logins; reactivating restores them', async () => {
   await api('PATCH', `/api/platform/tenants/${tenantBId}`, { token: PA, body: { status: 'suspended' } });
   const blocked = await login('admin@orgb.test', PASSWORDS.orgbAdmin, 'orgb');
-  assert.equal(blocked.status, 404);
+  // Refused - and told the workspace is paused, not that the password or the code is wrong.
+  assert.equal(blocked.status, 403);
+  assert.match(blocked.error, /paused/i);
+  // Without the organisation code too: the directory finds the account, and says the same.
+  const blockedNoCode = await login('admin@orgb.test', PASSWORDS.orgbAdmin);
+  assert.equal(blockedNoCode.status, 403, String(blockedNoCode.error));
 
   await api('PATCH', `/api/platform/tenants/${tenantBId}`, { token: PA, body: { status: 'active' } });
   const restored = await login('admin@orgb.test', PASSWORDS.orgbAdmin, 'orgb');
@@ -642,11 +647,13 @@ test('billing: an organisation on hold can still sign in and pay - and do nothin
   res = await api('POST', '/api/settings/billing/pay', { token, body: { periods: 1 } });
   assert.notEqual(res.status, 402, 'the billing gate must not swallow the payment call');
 
-  // Opening the page to everyone signed in is deliberate - "we are days from being cut off"
-  // is not confidential from the people it will cut off - but spending the company's money
-  // is not.
-  assert.equal((await api('GET', '/api/settings/billing', { token: AUSER })).status, 200,
+  // Where the organisation stands ("days from being cut off") is open to everyone signed in,
+  // through /subscription, which drives the banner. The billing page itself - plan price,
+  // invoices, payment history - is the administrators' (GTM-015).
+  assert.equal((await api('GET', '/api/settings/subscription', { token: AUSER })).status, 200,
     'any signed-in employee may read where their organisation stands');
+  assert.equal((await api('GET', '/api/settings/billing', { token: AUSER })).status, 403,
+    'but not the commercial terms');
   assert.ok([401, 403].includes(
     (await api('POST', '/api/settings/billing/pay', { token: AUSER, body: { periods: 1 } })).status
   ), 'but only an administrator can start a payment');
@@ -3614,7 +3621,7 @@ test('an org admin can see the review queue and cannot act on it', async () => {
   });
   // Needed so the team_lead stage has a holder: an empty stage is stepped over, and the idea
   // would then be waiting somewhere other than where this test says.
-  await makeReviewer('ro.tl@orga.test', 'team_lead', '+919812345921', 'ROTL');
+  await makeReviewer('ro.tl@orga.test', 'team_lead', '+919812349921', 'ROTL');
   const [tl] = await sql('ifqm_test_a',
     "SELECT id FROM ifqm_test_a.users WHERE email = 'ro.tl@orga.test'");
 
@@ -5313,7 +5320,7 @@ test('a rejection can be undone by the person who made it, and the idea goes bac
 
   const submitted = await api('POST', '/api/ideas/submit', {
     token: empTok,
-    body: { title: 'Shadow board for the tool crib', present_situation: 'Tools go missing.', proposed_solution: 'Outline every tool on a board.' },
+    body: { title: 'Shadow board for the tool crib', present_situation: 'Tools go missing from the crib every week.', proposed_solution: 'Outline every tool on a board.' },
   });
   const ideaId = submitted.data.idea_id;
 
@@ -5605,9 +5612,9 @@ test('KAL-022: the third co-suggester onward can still find their own idea', asy
     assert.equal(created.data.success, true, JSON.stringify(created.data));
     return { id: created.data.user_id || created.data.id, token: (await login(email, 'CoSuggester12345', 'orga')).token };
   };
-  const c1 = await mk('co.one@orga.test', '+919812348001');
-  const c2 = await mk('co.two@orga.test', '+919812348002');
-  const c3 = await mk('co.three@orga.test', '+919812348003');
+  const c1 = await mk('co.one@orga.test', '+919812355001');
+  const c2 = await mk('co.two@orga.test', '+919812355002');
+  const c3 = await mk('co.three@orga.test', '+919812355003');
 
   const idea = await api('POST', '/api/ideas/submit', {
     token: AUSER,
@@ -5972,4 +5979,274 @@ test('HUNT-03: the CSV export is a working list, and obeys the same rules as one
   await api('POST', '/api/ideas/archive', {
     token: AADMIN, body: { idea_id: idea.data.idea_id, archived: false },
   });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GTM readiness (22-12-2026): every exploit found in the pre-launch QA, pinned.
+// ─────────────────────────────────────────────────────────────────────────────
+test('GTM: the approval workflow cannot be gamed', async () => {
+  await api('POST', '/api/settings', {
+    token: AADMIN, body: { approval_stages: 'originator,team_lead,immediate_manager', anonymous_allowed: '1' },
+  });
+  const PW = 'GtmQaPass12345';
+  const mk = async (name, email, role, phone, managerId) => {
+    const r = await api('POST', '/api/users', {
+      token: AADMIN,
+      body: { name, email, password: PW, role, employee_id: email.split('@')[0].toUpperCase().replace(/\W/g, ''),
+        phone, department: 'GTM', manager_id: managerId ?? undefined },
+    });
+    assert.equal(r.data.success, true, `${name}: ${JSON.stringify(r.data)}`);
+    const [row] = await sql('ifqm_test_a', 'SELECT id FROM ifqm_test_a.users WHERE email = ?', [email]);
+    return { id: row.id, token: (await login(email, PW, 'orga')).token };
+  };
+  const mgr = await mk('GTM Manager', 'gtm.mgr@orga.test', 'manager', '+919812356001');
+  const tl = await mk('GTM Lead', 'gtm.tl@orga.test', 'team_lead', '+919812356002', mgr.id);
+  const tl2 = await mk('GTM Lead Two', 'gtm.tl2@orga.test', 'team_lead', '+919812356003', mgr.id);
+  const e1 = await mk('GTM Emp One', 'gtm.e1@orga.test', 'employee', '+919812356004', tl.id);
+  const e2 = await mk('GTM Emp Two', 'gtm.e2@orga.test', 'employee', '+919812356005', tl.id);
+  const pts = async (id) => Number((await sql('ifqm_test_a', 'SELECT points FROM ifqm_test_a.users WHERE id = ?', [id]))[0].points);
+  const body = (title, extra = {}) => ({
+    title, present_situation: 'Operators walk to the crib for the torque wrench every changeover.',
+    proposed_solution: 'A shadow board at the press.', impact_level: 'Medium', impact_areas: 'Quality', ...extra,
+  });
+
+  const a = await api('POST', '/api/ideas/submit', { token: e1.token, body: body('GTM idea A') });
+  assert.equal(a.data.success, true, JSON.stringify(a.data));
+  const ideaA = a.data.idea_id;
+
+  // Submitting somebody else's idea by its id: refused, no points, no trail entry.
+  const e2Before = await pts(e2.id);
+  const hijack = await api('POST', '/api/ideas/submit', { token: e2.token, body: body('GTM idea A', { id: ideaA, co_suggester_ids: [e2.id] }) });
+  assert.equal(hijack.status, 404, JSON.stringify(hijack.data));
+  assert.equal(await pts(e2.id), e2Before, 'no points for touching another person\'s idea');
+  const trail = await sql('ifqm_test_a', 'SELECT actor_id FROM ifqm_test_a.idea_workflow WHERE idea_id = ?', [ideaA]);
+  assert.ok(trail.every((w) => Number(w.actor_id) !== Number(e2.id)), 'and no trail entry in their name');
+  const cos = await sql('ifqm_test_a', 'SELECT user_id FROM ifqm_test_a.idea_co_suggesters WHERE idea_id = ?', [ideaA]);
+  assert.equal(cos.length, 0, 'and no co-suggesters added');
+
+  // A submitted idea cannot be pulled back to Draft by its author.
+  const back = await api('POST', '/api/ideas/draft', { token: e1.token, body: body('GTM idea A', { id: ideaA }) });
+  assert.equal(back.status, 409, JSON.stringify(back.data));
+
+  // A second team lead (not the assignee) can neither reject nor approve it.
+  const otherReject = await api('POST', '/api/ideas/review-action', { token: tl2.token, body: { idea_id: ideaA, decision: 'Rejected', comment: 'no' } });
+  assert.equal(otherReject.status, 403, JSON.stringify(otherReject.data));
+  // The manager cannot reject it before it reaches them.
+  const earlyReject = await api('POST', '/api/ideas/review-action', { token: mgr.token, body: { idea_id: ideaA, decision: 'Rejected', comment: 'no' } });
+  assert.equal(earlyReject.status, 403, JSON.stringify(earlyReject.data));
+  // 'Under Review' is not a decision.
+  const ur = await api('POST', '/api/ideas/review-action', { token: tl.token, body: { idea_id: ideaA, decision: 'Under Review' } });
+  assert.equal(ur.status, 400);
+
+  // The team lead cannot appoint themselves as the committee.
+  const self = await api('POST', '/api/ideas/assign-reviewers', { token: tl.token, body: { idea_id: ideaA, reviewer_ids: [tl.id] } });
+  assert.equal(self.status, 403, JSON.stringify(self.data));
+  const [stA] = await sql('ifqm_test_a', 'SELECT status, workflow_type FROM ifqm_test_a.ideas WHERE id = ?', [ideaA]);
+  assert.equal(stA.status, 'Submitted');
+  assert.equal(stA.workflow_type ?? 'hierarchical', 'hierarchical');
+
+  // ROI is refused before approval, and a non-number is refused always.
+  const roiEarly = await api('POST', '/api/ideas/roi', { token: mgr.token, body: { idea_id: ideaA, roi_value: 1000 } });
+  assert.equal(roiEarly.status, 409);
+
+  // Through the chain properly.
+  let r = await api('POST', '/api/ideas/review-action', { token: tl.token, body: { idea_id: ideaA, decision: 'Approved', comment: 'ok' } });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  await new Promise((res) => setTimeout(res, 50));
+  r = await api('POST', '/api/ideas/review-action', { token: mgr.token, body: { idea_id: ideaA, decision: 'Approved', comment: 'ok' } });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  const afterApproval = await pts(e1.id);
+
+  // An approved idea cannot be rejected (and so cannot be cycled for points).
+  const lateReject = await api('POST', '/api/ideas/review-action', { token: mgr.token, body: { idea_id: ideaA, decision: 'Rejected', comment: 'changed my mind' } });
+  assert.equal(lateReject.status, 409, JSON.stringify(lateReject.data));
+  const lateTl = await api('POST', '/api/ideas/review-action', { token: tl2.token, body: { idea_id: ideaA, decision: 'Rejected', comment: 'x' } });
+  assert.notEqual(lateTl.status, 200);
+  assert.equal(await pts(e1.id), afterApproval);
+
+  const roiBad = await api('POST', '/api/ideas/roi', { token: mgr.token, body: { idea_id: ideaA, roi_value: 'abc', roi_type: 'cost_saving' } });
+  assert.equal(roiBad.status, 400);
+  const roiOk = await api('POST', '/api/ideas/roi', { token: mgr.token, body: { idea_id: ideaA, roi_value: 50000 } });
+  assert.equal(roiOk.data.success, true);
+  const [roiTrail] = await sql('ifqm_test_a',
+    "SELECT comment FROM ifqm_test_a.idea_workflow WHERE idea_id = ? AND comment LIKE 'ROI Updated%' ORDER BY id DESC LIMIT 1", [ideaA]);
+  assert.ok(roiTrail, 'the ROI update is on the trail');
+  assert.doesNotMatch(String(roiTrail.comment), /NaN|: :/);
+  const badDate = await api('POST', '/api/ideas/implementation', { token: mgr.token, body: { idea_id: ideaA, implementation_target_date: '2026-02-30' } });
+  assert.equal(badDate.status, 400);
+
+  // Implemented once, and a repeat says so plainly.
+  r = await api('POST', '/api/ideas/review-action', { token: mgr.token, body: { idea_id: ideaA, decision: 'Implemented' } });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  await new Promise((res) => setTimeout(res, 50));
+  const again = await api('POST', '/api/ideas/review-action', { token: tl.token, body: { idea_id: ideaA, decision: 'Implemented' } });
+  assert.notEqual(again.status, 200);
+  const backToDraft = await api('POST', '/api/ideas/draft', { token: e1.token, body: body('GTM idea A', { id: ideaA }) });
+  assert.equal(backToDraft.status, 409, 'an implemented idea cannot be reset to a draft');
+
+  // Drafts are private: not readable, exportable, votable or commentable by others.
+  const d = await api('POST', '/api/ideas/draft', { token: e1.token, body: body('GTM private draft') });
+  const draftId = d.data.idea_id;
+  assert.equal((await api('GET', `/api/ideas/${draftId}`, { token: e2.token })).status, 404);
+  assert.equal((await api('GET', `/api/ideas/${draftId}`, { token: mgr.token })).status, 404);
+  assert.equal((await api('GET', `/api/export/idea/${draftId}/pdf`, { token: e2.token })).status, 404);
+  assert.equal((await api('POST', '/api/votes/upvote', { token: e2.token, body: { idea_id: draftId } })).status, 404);
+  assert.equal((await api('POST', '/api/votes/rate', { token: e2.token, body: { idea_id: draftId, rating: 5 } })).status, 404);
+  assert.equal((await api('POST', '/api/comments', { token: e2.token, body: { idea_id: draftId, content: 'hi' } })).status, 404);
+  assert.equal((await api('GET', `/api/ideas/${draftId}`, { token: e1.token })).status, 200, 'the author still can');
+
+  // A one-character situation and an unknown impact level.
+  const short = await api('POST', '/api/ideas/submit', { token: e1.token, body: body('GTM short', { present_situation: 'x' }) });
+  assert.equal(short.status, 400);
+  const huge = await api('POST', '/api/ideas/submit', { token: e1.token, body: body('GTM huge', { present_situation: 'x'.repeat(200000) }) });
+  assert.equal(huge.status, 400);
+  const lvl = await api('POST', '/api/ideas/submit', { token: e1.token, body: body('GTM level', { impact_level: 'Galactic' }) });
+  assert.equal(lvl.status, 200, 'an unknown level falls back to Medium rather than failing');
+
+  // Anonymous: the author cannot be looked up by id or found by name.
+  const anon = await api('POST', '/api/ideas/submit', { token: e1.token, body: body('GTM anonymous canteen idea', { is_anonymous: true }) });
+  assert.equal(anon.data.success, true, JSON.stringify(anon.data));
+  const seen = await api('GET', `/api/ideas/${anon.data.idea_id}`, { token: e2.token });
+  assert.equal(seen.data.idea.submitter_id, null);
+  assert.equal(seen.data.idea.submitter_name, 'Anonymous');
+  assert.ok(seen.data.idea.workflow.every((w) => w.actor_id === null || Number(w.actor_id) !== Number(e1.id)));
+  const search = await api('GET', '/api/ideas?search=GTM%20Emp%20One', { token: e2.token });
+  assert.ok(!(search.data.ideas || []).some((i) => i.id === anon.data.idea_id), 'not findable by the author\'s name');
+  const listed = await api('GET', '/api/ideas', { token: e2.token });
+  const row = (listed.data.ideas || []).find((i) => i.id === anon.data.idea_id);
+  assert.ok(row && row.submitter_id === null);
+
+  // CSV export neutralises formulas.
+  await api('POST', '/api/ideas/submit', { token: e1.token, body: body('=HYPERLINK("https://example.com","x")') });
+  const csv = await api('GET', '/api/export/ideas', { token: AADMIN });
+  assert.match(csv.text, /'=HYPERLINK/);
+  assert.doesNotMatch(csv.text, /(^|,)"?=HYPERLINK/m);
+
+  // Rescoring is the admin's tool.
+  assert.equal((await api('GET', `/api/score?id=${ideaA}`, { token: e1.token })).status, 403);
+
+  await api('POST', '/api/settings', {
+    token: AADMIN, body: { approval_stages: 'originator,immediate_manager,department_manager,plant_head', anonymous_allowed: '0' },
+  });
+  const blockedAnon = await api('POST', '/api/ideas/submit', { token: e1.token, body: body('GTM anon off', { is_anonymous: true }) });
+  assert.equal(blockedAnon.status, 400, 'anonymous submission obeys the organisation switch');
+});
+
+test('GTM: accounts, sign-in and privacy', async () => {
+  // Profile save never returns secrets.
+  const prof = await api('POST', '/api/users/profile', { token: AUSER, body: { department: 'Quality' } });
+  assert.equal(prof.data.success, true, JSON.stringify(prof.data));
+  assert.ok(!('password_hash' in (prof.data.user || {})), 'no password hash in the profile response');
+
+  // The people picker gives employees no email addresses.
+  const people = await api('GET', '/api/users?q=a', { token: AUSER });
+  assert.ok((people.data.users || []).length > 0);
+  assert.ok(people.data.users.every((u) => !('email' in u)));
+
+  // Lockout is per account, with or without the organisation code.
+  const PW = 'LockoutPass12345';
+  const made = await api('POST', '/api/users', {
+    token: AADMIN, body: { name: 'GTM Lock', email: 'gtm.lock@orga.test', password: PW, role: 'employee', employee_id: 'GTMLOCK', phone: '+919812356010' },
+  });
+  assert.equal(made.data.success, true, JSON.stringify(made.data));
+  for (let i = 0; i < 5; i++) await login('gtm.lock@orga.test', 'wrong-password');
+  const withCode = await login('gtm.lock@orga.test', PW, 'orga');
+  assert.equal(withCode.status, 429, 'adding the organisation code is not a fresh counter');
+  const upper = await login('GTM.LOCK@ORGA.TEST', PW);
+  assert.equal(upper.status, 429, 'nor is changing the case of the address');
+  await sql('ifqm_test_master', "DELETE FROM ifqm_test_master.login_attempts WHERE login_id LIKE '%gtm.lock%'");
+
+  // Duplicate mobile in one organisation, and an address already used by another one.
+  const dupPhone = await api('POST', '/api/users', {
+    token: AADMIN, body: { name: 'Dup', email: 'gtm.dup@orga.test', password: PW, role: 'employee', employee_id: 'GTMDUP', phone: '+919812356010' },
+  });
+  assert.equal(dupPhone.status, 409, JSON.stringify(dupPhone.data));
+  // An address another organisation already signs in with (as the login directory records it).
+  await sql('ifqm_test_master',
+    "INSERT IGNORE INTO ifqm_test_master.login_directory (identifier, id_type, tenant_id, tenant_slug, user_id) VALUES ('gtm.cross@orgb.test', 'email', ?, 'orgb', 1)",
+    [tenantBId]);
+  const crossOrg = await api('POST', '/api/users', {
+    token: AADMIN, body: { name: 'Cross', email: 'gtm.cross@orgb.test', password: PW, role: 'employee', employee_id: 'GTMX', phone: '+919812356011' },
+  });
+  assert.equal(crossOrg.status, 409, JSON.stringify(crossOrg.data));
+  const badPhone = await api('POST', '/api/users', {
+    token: AADMIN, body: { name: 'Bad', email: 'gtm.bad@orga.test', password: PW, role: 'employee', employee_id: 'GTMBAD', phone: '1234567890' },
+  });
+  assert.equal(badPhone.status, 400);
+  const ghostMgr = await api('POST', '/api/users', {
+    token: AADMIN, body: { name: 'Ghost', email: 'gtm.ghost@orga.test', password: PW, role: 'employee', employee_id: 'GTMGHOST', phone: '+919812356012', manager_id: 999999 },
+  });
+  assert.equal(ghostMgr.status, 400, JSON.stringify(ghostMgr.data));
+
+  // Challenges: real dates, not in the past.
+  const past = await api('POST', '/api/challenges', { token: AADMIN, body: { title: 'GTM past', deadline: '2020-01-01' } });
+  assert.equal(past.status, 400);
+  const junk = await api('POST', '/api/challenges', { token: AADMIN, body: { title: 'GTM junk', deadline: '2026-99-99x' } });
+  assert.equal(junk.status, 400);
+
+  // Leaderboard periods score the period, not the lifetime.
+  const all = await api('GET', '/api/leaderboard?period=all', { token: AUSER });
+  const wk = await api('GET', '/api/leaderboard?period=weekly', { token: AUSER });
+  assert.equal(all.status, 200);
+  for (const p of wk.data.individuals || []) {
+    assert.ok(Number(p.points) <= Number(p.points_lifetime), 'a week cannot out-score a lifetime');
+  }
+});
+
+test('GTM: uploads, outbound hosts and email bodies', async () => {
+  const { contentMatchesExtension } = await import('../src/services/uploadService.js');
+  assert.equal(contentMatchesExtension(Buffer.from('<html><script>x</script></html>'), 'pdf'), false);
+  assert.equal(contentMatchesExtension(Buffer.from('%PDF-1.7\n...'), 'pdf'), true);
+  assert.equal(contentMatchesExtension(tinyPng(), 'png'), true);
+  assert.equal(contentMatchesExtension(Buffer.from('<html>'), 'csv'), false);
+  assert.equal(contentMatchesExtension(Buffer.from('a,b\n1,2\n'), 'csv'), true);
+
+  const { isPrivateAddress } = await import('../src/utils/netGuard.js');
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.5', '192.168.1.1', '169.254.169.254', '::1', '::ffff:10.0.0.1', '100.64.0.1']) {
+    assert.equal(isPrivateAddress(ip), true, ip);
+  }
+  for (const ip of ['8.8.8.8', '191.215.54.102', '2606:4700::1111']) assert.equal(isPrivateAddress(ip), false, ip);
+
+  const { asEmailHtml } = await import('../src/services/mailerService.js');
+  const html = asEmailHtml('Dear X,\n\nIdea "<a href=\'http://evil\'>t</a>"\nOpen: https://kalpion.example/ideas/1');
+  assert.doesNotMatch(html, /<a href='http:\/\/evil'>/);
+  assert.match(html, /&lt;a href=/);
+  assert.match(html, /<br>/);
+  assert.match(html, /<a href="https:\/\/kalpion.example\/ideas\/1"/);
+});
+
+test('GTM-039: an idea left waiting past escalation_days is escalated once, to the reviewer and their manager', async () => {
+  const { escalateOverdueIdeas } = await import('../src/services/ideaService.js');
+  const { getTenantPool } = await import('../src/database/tenant.js');
+  const [tenant] = await sql('ifqm_test_master', "SELECT id, slug, db_name FROM ifqm_test_master.tenants WHERE slug = 'orga'");
+  const db = getTenantPool(tenant);
+  await api('POST', '/api/settings', { token: AADMIN, body: { escalation_days: '3' } });
+
+  const idea = await api('POST', '/api/ideas/submit', {
+    token: AUSER,
+    body: { title: 'GTM escalation idea', present_situation: 'x'.repeat(40), proposed_solution: 'y'.repeat(40), impact_level: 'Low', impact_areas: 'Quality' },
+  });
+  assert.equal(idea.data.success, true);
+  const id = idea.data.idea_id;
+  // Put it with a reviewer who has a manager of their own (the GTM team lead built above).
+  const [tlRow] = await sql('ifqm_test_a', "SELECT id, manager_id FROM ifqm_test_a.users WHERE email = 'gtm.tl@orga.test'");
+  await sql('ifqm_test_a', "UPDATE ifqm_test_a.ideas SET current_reviewer_id = ?, current_stage = 'team_lead' WHERE id = ?", [tlRow.id, id]);
+  const [row] = await sql('ifqm_test_a', 'SELECT current_reviewer_id FROM ifqm_test_a.ideas WHERE id = ?', [id]);
+  assert.ok(row.current_reviewer_id, 'the idea is waiting on somebody');
+
+  const soon = await escalateOverdueIdeas(db);
+  assert.ok(!(await sql('ifqm_test_a', "SELECT id FROM ifqm_test_a.idea_workflow WHERE idea_id = ? AND comment LIKE 'Escalated:%'", [id])).length,
+    'nothing is escalated before the deadline');
+
+  await sql('ifqm_test_a', 'UPDATE ifqm_test_a.idea_workflow SET created_at = DATE_SUB(NOW(), INTERVAL 5 DAY) WHERE idea_id = ?', [id]);
+  await sql('ifqm_test_a', 'UPDATE ifqm_test_a.ideas SET created_at = DATE_SUB(NOW(), INTERVAL 5 DAY) WHERE id = ?', [id]);
+  const first = await escalateOverdueIdeas(db);
+  assert.ok(first.escalated >= 1, JSON.stringify({ soon, first }));
+  const again = await escalateOverdueIdeas(db);
+  const notes = await sql('ifqm_test_a', "SELECT id FROM ifqm_test_a.idea_workflow WHERE idea_id = ? AND comment LIKE 'Escalated:%'", [id]);
+  assert.equal(notes.length, 1, 'escalated once per stage, not every hour');
+  assert.equal(again.escalated, 0);
+  const told = await sql('ifqm_test_a', "SELECT user_id FROM ifqm_test_a.notifications WHERE idea_id = ? AND title LIKE 'Review %'", [id]);
+  assert.ok(told.some((n) => Number(n.user_id) === Number(row.current_reviewer_id)), 'the reviewer is told');
+  assert.ok(told.some((n) => Number(n.user_id) === Number(tlRow.manager_id)), 'and so is their manager');
 });

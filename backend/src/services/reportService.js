@@ -77,7 +77,11 @@ export async function analytics(db) {
  * Two hundred rows at most, newest first, whatever the filter - the page is for reading,
  * and the export routes exist for the rest.
  */
+const AUDIT_PAGE = 200;
+
 export async function audit(db, filters = {}) {
+  const page = Math.max(1, parseInt(filters.page, 10) || 1);
+  const offset = (page - 1) * AUDIT_PAGE;
   const where = [];
   const params = [];
 
@@ -117,14 +121,29 @@ export async function audit(db, filters = {}) {
      JOIN ideas i ON i.id = w.idea_id
      JOIN users s ON s.id = i.submitter_id
      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-     ORDER BY w.created_at DESC LIMIT 200`,
+     ORDER BY w.created_at DESC, w.id DESC LIMIT ${AUDIT_PAGE} OFFSET ${offset}`,
     params
   );
+  // GTM: the trail stopped at 200 rows with no way past them - an auditor could not reach
+  // anything older than a few busy weeks. Paged now, with the total for the pager.
+  const [[countRow]] = await db.query(
+    `SELECT COUNT(*) AS c
+       FROM idea_workflow w
+       JOIN users u ON u.id = w.actor_id
+       JOIN ideas i ON i.id = w.idea_id
+       JOIN users s ON s.id = i.submitter_id
+     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`,
+    params
+  );
+  const total = Number(countRow?.c) || 0;
 
   // The actions that actually occur in this organisation's trail, for the filter's dropdown.
   const [actions] = await db.query(
     'SELECT DISTINCT action FROM idea_workflow ORDER BY action');
-  return { success: true, audit: rows, actions: actions.map((r) => r.action) };
+  return {
+    success: true, audit: rows, actions: actions.map((r) => r.action),
+    page, per_page: AUDIT_PAGE, total, pages: Math.max(1, Math.ceil(total / AUDIT_PAGE)),
+  };
 }
 
 export default { analytics, audit };

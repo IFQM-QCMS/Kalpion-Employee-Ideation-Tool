@@ -67,4 +67,33 @@ export const heavyLimiter = rateLimit({
   message: { success: false, error: 'This operation is rate limited. Please try again later.' },
 });
 
-export default { globalLimiter, authLimiter, identifyLimiter, heavyLimiter };
+/*
+ * GTM: endpoints that SEND an SMS cost real money per message. authLimiter counts only
+ * failures, and a send "succeeds" - so a script could pump codes to any number all day (and
+ * premium-rate numbers make that profitable for the attacker). Every send counts here: per
+ * IP, and per destination, whichever trips first.
+ */
+const isTest = process.env.NODE_ENV === 'test';
+const smsPerIp = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: Number(process.env.SMS_RATE_LIMIT_PER_IP) || (isTest ? 100000 : 15),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: 'Too many verification codes requested. Please try again in an hour.' },
+});
+const smsPerTarget = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: Number(process.env.SMS_RATE_LIMIT_PER_TARGET) || (isTest ? 100000 : 5),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    const b = req.body || {};
+    const target = String(b.phone || b.new_phone || b.identifier || b.email || '').replace(/\s+/g, '').toLowerCase();
+    // With no target in the body (a signed-in user's own number), key on the account.
+    return target ? `t:${target.replace(/\D/g, '').slice(-10) || target}` : `u:${req.user?.id || req.ip}`;
+  },
+  message: { success: false, error: 'Too many codes have been sent to this number. Please try again in an hour.' },
+});
+export const smsLimiter = [smsPerIp, smsPerTarget];
+
+export default { globalLimiter, authLimiter, identifyLimiter, heavyLimiter, smsLimiter };

@@ -10,6 +10,9 @@ import logger from '../utils/logger.js';
 import { IDEA_SECTIONS, employeeSections } from './ideaSections.js';
 
 const POINTS = config.points;
+const conflict = (msg) => new ApiError(409, msg);
+// A TEXT column holds 65,535 bytes; at up to 4 bytes a character this always fits.
+const MAX_TEXT = 10000;
 
 const INDIVIDUAL_ROLES = ['trainee', 'employee'];
 // department_manager sits with the other line roles: it sees its own reports' ideas.
@@ -273,6 +276,22 @@ function redactSolution(user, idea, mode = 'authors_reviewers', previewChars = 1
   return idea;
 }
 
+/*
+ * GTM-009. The name was hidden but submitter_id (and the co-suggester columns) still went to
+ * the browser, so anybody could look the author up. Everything that identifies them goes.
+ */
+export function maskAnonymousRow(idea) {
+  idea.submitter_name = 'Anonymous';
+  idea.submitter_email = null;
+  idea.avatar_initials = '?';
+  idea.department = '-';
+  idea.business_unit = '-';
+  idea.manager_name = null;
+  idea.submitter_id = null;
+  idea.co_suggester_1_id = null;
+  idea.co_suggester_2_id = null;
+}
+
 // LIST
 export async function list(db, user, { status, search, impact, archived, tag, time_required: timeReq } = {}) {
   const where = [];
@@ -332,9 +351,15 @@ export async function list(db, user, { status, search, impact, archived, tag, ti
   if (search) {
     // Submitted By and Department are columns of this very table, so a search that cannot
     // match them reads as "this person has never submitted anything".
-    where.push('(i.title LIKE ? OR i.idea_code LIKE ? OR u.name LIKE ? OR u.department LIKE ?)');
+    // GTM-009: an anonymous idea must not be findable by its author's name or department -
+    // for a viewer who may not see who wrote it, those two columns do not match it.
+    const anonOk = PRIVILEGED_ANON.includes(user.role);
+    where.push(anonOk
+      ? '(i.title LIKE ? OR i.idea_code LIKE ? OR u.name LIKE ? OR u.department LIKE ?)'
+      : '(i.title LIKE ? OR i.idea_code LIKE ? OR ((i.is_anonymous = 0 OR i.submitter_id = ?) AND (u.name LIKE ? OR u.department LIKE ?)))');
     const s = `%${search}%`;
-    params.push(s, s, s, s);
+    if (anonOk) params.push(s, s, s, s);
+    else params.push(s, s, user.id, s, s);
   }
   if (impact) { where.push('i.impact_level = ?'); params.push(impact); }
 
@@ -356,12 +381,10 @@ export async function list(db, user, { status, search, impact, archived, tag, ti
   const canSeeAnon = PRIVILEGED_ANON.includes(user.role);
   const settings = await getOrgSettings(db);
   for (const idea of ideas) {
-    if (!canSeeAnon && idea.is_anonymous) {
-      idea.submitter_name = 'Anonymous';
-      idea.avatar_initials = '?';
-      idea.department = '-';
-    }
+    const masked = !canSeeAnon && idea.is_anonymous && Number(idea.submitter_id) !== uid;
+    // The reading rules need to know who wrote it; the viewer does not.
     applyReadingRules(user, idea, settings);
+    if (masked) maskAnonymousRow(idea);
     // The column has to be empty rather than teasing, when the gist itself is not open.
     if (idea.solution_summary === null) idea.solution_hidden_by_policy = true;
   }
@@ -383,6 +406,70 @@ export async function my(db, user) {
     [uid, uid, uid]
   );
   return { success: true, ideas };
+}
+
+/**
+ * GTM-039: the organisation's "escalation days" setting. An idea that has waited longer
+ * than that on one reviewer is escalated: the reviewer and their own manager are told
+ * (in-app and by email), and an "Escalated" note goes on the idea's timeline. Nothing is
+ * decided on anybody's behalf. The timeline note doubles as the marker, so an idea is
+ * escalated at most once per stage - a new stage (a decision, a return) starts the clock
+ * again.
+ */
+export async function escalateOverdueIdeas(db, { now = null } = {}) {
+  const settings = await getOrgSettings(db);
+  const days = parseInt(settings.escalation_days, 10);
+  if (!Number.isFinite(days) || days < 1) return { checked: 0, escalated: 0 };
+  const ref = now ? '?' : 'NOW()';
+  const refArgs = now ? [now] : [];
+
+  const [rows] = await db.execute(
+    `SELECT i.id, i.idea_code, i.title, i.current_reviewer_id,
+            r.name AS reviewer_name, r.email AS reviewer_email, r.manager_id,
+            m.name AS manager_name, m.email AS manager_email, m.status AS manager_status,
+            COALESCE((SELECT MAX(w.created_at) FROM idea_workflow w
+                       WHERE w.idea_id = i.id AND w.action <> 'Commented'), i.created_at) AS since
+       FROM ideas i
+       JOIN users r ON r.id = i.current_reviewer_id
+  LEFT JOIN users m ON m.id = r.manager_id
+      WHERE i.status IN ('Submitted','Under Review')
+        AND i.archived_at IS NULL
+        AND COALESCE(i.workflow_type, 'hierarchical') <> 'multi_reviewer'
+        AND i.current_reviewer_id IS NOT NULL
+     HAVING since <= DATE_SUB(${ref}, INTERVAL ${days} DAY)`,
+    refArgs
+  );
+
+  let escalated = 0;
+  for (const idea of rows) {
+    const [done] = await db.execute(
+      `SELECT id FROM idea_workflow
+        WHERE idea_id = ? AND action = 'Commented' AND comment LIKE 'Escalated:%' AND created_at >= ?
+        LIMIT 1`,
+      [idea.id, idea.since]
+    );
+    if (done.length) continue;
+
+    const mgrOk = idea.manager_id && idea.manager_status === 'active'
+      && Number(idea.manager_id) !== Number(idea.current_reviewer_id);
+    const note = `Escalated: waiting more than ${days} day(s) for ${idea.reviewer_name}`
+      + (mgrOk ? `; ${idea.manager_name} has been informed.` : '.');
+    await addWorkflow(db, idea.id, idea.current_reviewer_id, 'Commented', note);
+
+    const subject = `Overdue review: ${idea.idea_code} ${idea.title}`.slice(0, 250);
+    const body = `Idea ${idea.idea_code} "${idea.title}" has been waiting more than ${days} day(s) `
+      + `for a decision from ${idea.reviewer_name}.\n\nPlease review it in Kalpion.`;
+    await addNotification(db, idea.current_reviewer_id, 'Review overdue',
+      `${idea.idea_code} has waited more than ${days} day(s) for your decision.`, idea.id);
+    await queueEmail(db, idea.reviewer_email, idea.reviewer_name, subject, body);
+    if (mgrOk) {
+      await addNotification(db, idea.manager_id, 'Review escalated',
+        `${idea.idea_code} has waited more than ${days} day(s) for ${idea.reviewer_name}.`, idea.id);
+      await queueEmail(db, idea.manager_email, idea.manager_name, subject, body);
+    }
+    escalated++;
+  }
+  return { checked: rows.length, escalated };
 }
 
 /** Move ideas that are waiting on somebody who does not exist. */
@@ -649,6 +736,18 @@ export async function get(db, user, id) {
   idea.co_suggesters = cosug;
   idea.co_suggesters_display = cosug.map((c) => c.name).join(', ');
 
+  /*
+   * GTM-008. A draft has not been submitted to anybody; the lists already hid other people's,
+   * but this endpoint (and the PDF built from it) read them out to anybody with the id. Its
+   * authors may open it, and so may the approver who sent it back for changes.
+   */
+  if (idea.status === 'Draft'
+      && Number(idea.submitter_id) !== uid
+      && !cosug.some((c) => Number(c.id) === uid)
+      && !(idea.returned_by && Number(idea.returned_by) === uid)) {
+    throw notFound('Idea not found');
+  }
+
   // The trail, with the stage each action was taken at.
   const [wf] = await db.execute(
     `SELECT w.*, u.name AS actor_name, u.role AS actor_role, u.employee_id AS actor_employee_id
@@ -759,21 +858,18 @@ export async function get(db, user, id) {
   // Mask anonymous submitter for non-privileged roles (own idea always visible)
   const canSeeAnon = PRIVILEGED_ANON.includes(user.role);
   if (!canSeeAnon && idea.is_anonymous && Number(idea.submitter_id) !== uid) {
-    idea.submitter_name = 'Anonymous';
-    idea.submitter_email = null;
-    idea.avatar_initials = '?';
-    idea.department = '-';
-    idea.business_unit = '-';
-    idea.manager_name = null;
-
+    const authorId = Number(idea.submitter_id);
     // The header fields are not the only place the author's name appears.
     idea.workflow = (idea.workflow || []).map((w) => (
-      Number(w.actor_id) === Number(idea.submitter_id)
-        ? { ...w, actor_name: 'Anonymous', actor_role: null }
+      Number(w.actor_id) === authorId
+        ? { ...w, actor_id: null, actor_name: 'Anonymous', actor_role: null, actor_employee_id: null }
         : w
     ));
+    idea.attachments = (idea.attachments || []).map((a) => (
+      Number(a.uploaded_by) === authorId ? { ...a, uploaded_by: null } : a));
     idea.co_suggesters = [];
     idea.co_suggesters_display = '';
+    maskAnonymousRow(idea);
   }
 
   return { success: true, idea };
@@ -785,7 +881,8 @@ export async function submitOrDraft(db, user, action, b) {
   const sit = String(b.present_situation ?? '').trim();
   const sol = String(b.proposed_solution ?? '').trim();
   const impacts = String(b.impact_areas ?? '').trim();
-  const impLvl = b.impact_level ?? 'Medium';
+  // GTM-020: an unknown level used to reach the ENUM column and come back as a 500.
+  const impLvl = ['Low', 'Medium', 'High'].includes(b.impact_level) ? b.impact_level : 'Medium';
   const tangible = String(b.tangible_benefit ?? '').trim();
   const intang = String(b.intangible_benefit ?? '').trim();
   // Co-suggesters: accept a full array (co_suggester_ids) OR the two legacy fields. Whether
@@ -803,12 +900,33 @@ export async function submitOrDraft(db, user, action, b) {
   let previous = null;
   if (editId) {
     const [prevRows] = await db.execute(
-      'SELECT status, returned_at, returned_stage, returned_by, forward_stages FROM ideas WHERE id=? AND submitter_id=?',
+      'SELECT status, returned_at, returned_stage, returned_by, forward_stages, challenge_id FROM ideas WHERE id=? AND submitter_id=?',
       [editId, user.id]);
     previous = prevRows[0] || null;
+    /*
+     * GTM-002 / GTM-003. An id that is not the caller's own idea used to fall through: the
+     * UPDATE matched nothing, but the co-suggester sync, the "Submitted" trail entry and the
+     * submit points all still ran against SOMEONE ELSE's idea. And an idea of one's own that
+     * was already in (or through) the chain could be pulled back to Draft and resubmitted for
+     * fresh points, wiping an Implemented status. Only one's own Draft can be edited.
+     */
+    if (!previous) throw notFound('Idea not found.');
+    if (previous.status !== 'Draft') {
+      throw conflict('Only a draft can be edited. This idea has already been submitted - '
+        + 'ask your reviewer to send it back if it needs changes.');
+    }
   }
   const isResubmission = action === 'submit' && !!previous?.returned_at && previous.status === 'Draft';
   const isAnon = b.is_anonymous ? 1 : 0;
+  // GTM: the organisation's switches were only honoured by the screens. The server is the
+  // place they mean anything.
+  const orgFlags = await getOrgSettings(db);
+  if (isAnon && !flagOn(orgFlags.anonymous_allowed)) {
+    throw badRequest('Anonymous ideas are turned off in your organisation. Untick "submit anonymously" to continue.');
+  }
+  if (b.challenge_id && !flagOn(orgFlags.challenges_enabled, true)) {
+    throw badRequest('Challenges are turned off in your organisation, so an idea cannot be linked to one.');
+  }
   /*
    * An idea may name the challenge it answers. There is no foreign key behind the column, so
    * an id that belongs to no challenge used to be stored as written: the idea then claimed a
@@ -817,8 +935,14 @@ export async function submitOrDraft(db, user, action, b) {
    */
   let challengeId = b.challenge_id ? Number(b.challenge_id) : null;
   if (challengeId) {
-    const [[ch] = []] = await db.execute('SELECT id FROM challenges WHERE id = ? LIMIT 1', [challengeId]);
+    const [[ch] = []] = await db.execute(
+      `SELECT id, (status = 'active' AND (deadline IS NULL OR deadline >= CURDATE())) AS open_now
+         FROM challenges WHERE id = ? LIMIT 1`, [challengeId]);
     if (!ch) throw badRequest('That challenge no longer exists. Pick one from the list, or leave it blank.');
+    // A closed challenge takes no new entries; a draft that already named it keeps it.
+    if (!Number(ch.open_now) && action === 'submit' && Number(previous?.challenge_id) !== challengeId) {
+      throw badRequest('That challenge has closed. Pick an open one, or leave it blank.');
+    }
   } else {
     challengeId = null;
   }
@@ -862,6 +986,18 @@ export async function submitOrDraft(db, user, action, b) {
   }
   if (!title || !sit || !sol) {
     throw badRequest('Title, present situation and proposed solution are required.');
+  }
+  // The wizard asks for 20 characters of situation; the server did not. And a body past what
+  // a TEXT column holds came back as a bare 500.
+  if (action === 'submit' && sit.length < 20) {
+    throw badRequest('Describe the present situation in at least 20 characters.');
+  }
+  for (const [label, v] of [['present situation', sit], ['proposed solution', sol],
+    ['tangible benefit', tangible], ['intangible benefit', intang], ['impact areas', impacts],
+    ['expected benefits', String(b.benefits_expected ?? '')], ['support required', String(b.support_required ?? '')]]) {
+    if (v.length > MAX_TEXT) {
+      throw badRequest(`The ${label} is too long (${v.length} characters, limit ${MAX_TEXT}).`);
+    }
   }
 
   let ai = { score: 50, reason: 'Evaluated by system.' };
@@ -1145,8 +1281,10 @@ export async function reviewAction(db, user, b) {
   // "Approve and forward to <stage>" - offered at the last stage instead of closing.
   const forwardTo = String(b.forward_to ?? '').trim() || null;
 
-  if (!ideaId || !['Approved', 'Rejected', 'Implemented', 'Under Review', 'Returned'].includes(decision)) {
-    throw badRequest('Invalid request.');
+  // 'Under Review' used to be accepted too: no screen sends it, and recording it took the idea
+  // off its stage, leaving it waiting for nobody.
+  if (!ideaId || !['Approved', 'Rejected', 'Implemented', 'Returned'].includes(decision)) {
+    throw badRequest('Choose a decision: approve, send back, reject or mark implemented.');
   }
   return withIdeaDecisionLock(db, ideaId,
     () => reviewActionLocked(db, user, ideaId, decision, comment, forwardTo));
@@ -1345,22 +1483,34 @@ async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo
 
   // "Implemented" is not a step in the approval chain.
   if (decision === 'Implemented' && idea.status !== 'Approved') {
+    if (idea.status === 'Implemented') {
+      throw new ApiError(409, 'This idea is already marked implemented.');
+    }
     throw forbidden(
       'An idea has to be approved before it can be marked implemented. '
-      + 'This one is still at the ' + (label(stageKey) || 'review') + ' stage.'
+      + (['Submitted', 'Under Review'].includes(idea.status)
+        ? `This one is still at the ${label(stageKey) || 'review'} stage.`
+        : `This one is ${String(idea.status).toLowerCase()}.`)
     );
   }
 
-  // Only an idea that is actually in review can be approved a stage or sent back. Without
-  // this a closed idea, whose current_stage is empty, would look as if it were waiting at
-  // the first stage again.
-  if ((decision === 'Approved' || decision === 'Returned')
-      && !['Submitted', 'Under Review'].includes(idea.status)) {
+  /*
+   * GTM-005. Every decision except "implemented" is a decision ON THE CHAIN, so it needs the
+   * idea to be waiting for one and the caller to be the one it is waiting for. Rejection (and
+   * "under review") used to skip both checks: any reviewer role could reject an idea that was
+   * already approved, or one waiting on somebody else - and a rejected idea can be reopened
+   * and approved again for fresh points.
+   */
+  const onChain = decision !== 'Implemented';
+  if (onChain && !['Submitted', 'Under Review'].includes(idea.status)) {
     throw new ApiError(409, `This idea is ${idea.status.toLowerCase()}; it is not waiting for a decision.`);
   }
+  if (onChain && isCommittee && decision !== 'Returned') {
+    throw forbidden('This idea is with a review committee; its reviewers decide it.');
+  }
 
-  // Only the role the idea is currently waiting on may APPROVE it - or send it back.
-  if ((decision === 'Approved' || decision === 'Returned') && !isCommittee) {
+  // Only the role the idea is currently waiting on may decide it.
+  if (onChain && !isCommittee) {
     if (!stageRole) {
       throw new ApiError(409,
         'This idea is not waiting at any approval stage. Its chain may have changed; '
@@ -1619,6 +1769,9 @@ async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo
 async function mayReopen(db, cfg, idea, user) {
   if (idea.status !== 'Rejected') return false;
   if (user.role === 'admin' || user.role === 'super_admin') return false;
+  if (Number(idea.submitter_id) === Number(user.id) || await isNamedCoSuggester(db, idea.id, user.id)) {
+    return false;
+  }
   const [rows] = await db.execute(
     `SELECT actor_id, stage FROM idea_workflow
       WHERE idea_id = ? AND action = 'Rejected' ORDER BY created_at DESC, id DESC LIMIT 1`,
@@ -1669,9 +1822,12 @@ export async function reopenRejected(db, user, b) {
     await db.execute(
       `UPDATE ideas
           SET status = 'Under Review', current_stage = ?, current_reviewer_id = ?,
-              escalation_level = ?, updated_at = NOW()
+              escalation_level = ?, workflow_type = 'hierarchical', updated_at = NOW()
         WHERE id = ?`,
       [stage, assignee ? assignee.id : null, position, ideaId]);
+    // A committee that rejected it has finished; a reopened idea is back on the chain, not
+    // waiting on reviewers who have all already decided.
+    await db.execute('DELETE FROM idea_reviewers WHERE idea_id = ?', [ideaId]);
 
     const withWhom = assignee ? `${assignee.name} as ${label(stage)}` : label(stage);
     await addWorkflow(db, ideaId, user.id, 'Reopened',
@@ -1847,15 +2003,46 @@ export async function assignReviewers(db, user, b) {
   const idea = irows[0];
   if (!idea) throw notFound('Idea not found.');
 
-  // Submitter cannot be a reviewer; de-dupe
-  reviewerIds = [...new Set(reviewerIds.filter((rid) => rid !== Number(idea.submitter_id)))];
-  if (!reviewerIds.length) throw badRequest('No valid reviewers - submitter cannot review own idea.');
+  /*
+   * GTM-004. Routing to a committee hands the final decision to the committee, so it needs the
+   * same preconditions as a decision: the idea must be waiting for one, the router must not be
+   * one of its authors, and nobody may appoint themselves - a team lead used to name only
+   * themselves, approve at once and skip every stage above them.
+   */
+  if (Number(idea.submitter_id) === Number(user.id) || await isNamedCoSuggester(db, ideaId, user.id)) {
+    throw forbidden('You cannot route an idea you are an author of.');
+  }
+  if (idea.archived_at) throw forbidden('This idea has been archived. Restore it before routing it.');
+  if (!['Submitted', 'Under Review'].includes(idea.status)) {
+    throw conflict(`This idea is ${String(idea.status).toLowerCase()}; it is not waiting for a decision.`);
+  }
+  if ((idea.workflow_type ?? 'hierarchical') === 'multi_reviewer') {
+    throw conflict('This idea is already with a review committee.');
+  }
+
+  // Submitter cannot be a reviewer, and neither can the router; de-dupe
+  const [coRows] = await db.execute('SELECT user_id FROM idea_co_suggesters WHERE idea_id=?', [ideaId]);
+  const authors = new Set([Number(idea.submitter_id), ...coRows.map((r) => Number(r.user_id))]);
+  if (reviewerIds.includes(Number(user.id))) {
+    throw forbidden('You cannot name yourself on the committee - route the idea to other reviewers, or decide it yourself from the review queue.');
+  }
+  reviewerIds = [...new Set(reviewerIds.filter((rid) => !authors.has(rid)))];
+  if (!reviewerIds.length) throw badRequest('No valid reviewers - the authors of an idea cannot review it.');
 
   // This endpoint took any user id at all, and routing to a committee takes the idea OFF the
   // sequential chain (workflow_type becomes multi_reviewer).
   const cfg = await getApprovalConfig(db);
   const ranks = seniorityRanks(cfg.stages);
   const myRank = rankOf(ranks, user.role);
+
+  // Only somebody the idea has reached may take it off the chain: a router junior to the stage
+  // it is waiting at would be deciding over the heads of the people it is waiting for.
+  const ideaCfg = configForIdea(cfg, idea);
+  const atStage = idea.current_stage || ideaCfg.first_stage?.stage || null;
+  const atRole = atStage ? ideaCfg.approvers.find((a) => a.stage === atStage)?.role : null;
+  if (atRole && myRank < rankOf(ranks, atRole)) {
+    throw forbidden(`This idea is waiting for ${cfg.labels[atStage] || atStage} approval; it has not reached you yet.`);
+  }
 
   const [candidates] = await db.query(
     'SELECT id, name, role, status FROM users WHERE id IN (?)', [reviewerIds]);
@@ -1917,10 +2104,26 @@ export async function reviewerDecision(db, user, b) {
     throw badRequest('Invalid idea_id or decision.');
   }
 
+  // Serialised per idea: two last approvals landing together each saw "nobody pending" and
+  // each awarded the approval points.
+  return withIdeaDecisionLock(db, ideaId, () => reviewerDecisionLocked(db, user, ideaId, decision, comment));
+}
+
+async function reviewerDecisionLocked(db, user, ideaId, decision, comment) {
   const [revRows] = await db.execute('SELECT * FROM idea_reviewers WHERE idea_id=? AND reviewer_id=? LIMIT 1', [ideaId, user.id]);
   const rev = revRows[0];
   if (!rev) throw forbidden('You are not an assigned reviewer for this idea.');
   if (rev.decision !== 'pending') throw new ApiError(409, 'You have already submitted your decision.');
+  const [[current] = []] = await db.execute(
+    'SELECT status, workflow_type, archived_at, submitter_id FROM ideas WHERE id=?', [ideaId]);
+  if (!current) throw notFound('Idea not found.');
+  if (current.archived_at) throw forbidden('This idea has been archived. Restore it before recording a decision.');
+  if (current.workflow_type !== 'multi_reviewer' || current.status !== 'Under Review') {
+    throw conflict(`This idea is ${String(current.status).toLowerCase()}; the committee's decision is closed.`);
+  }
+  if (Number(current.submitter_id) === Number(user.id) || await isNamedCoSuggester(db, ideaId, user.id)) {
+    throw forbidden('You are an author of this idea, so you cannot review it.');
+  }
 
   await db.execute(
     'UPDATE idea_reviewers SET decision=?, comment=?, decided_at=NOW() WHERE idea_id=? AND reviewer_id=?',
@@ -1950,7 +2153,9 @@ export async function reviewerDecision(db, user, b) {
   }
 
   if (newStatus) {
-    await db.execute('UPDATE ideas SET status=?, updated_at=NOW() WHERE id=?', [newStatus, ideaId]);
+    await db.execute(
+      'UPDATE ideas SET status=?, current_stage=NULL, current_reviewer_id=NULL, updated_at=NOW() WHERE id=?',
+      [newStatus, ideaId]);
     if (pts > 0) {
       await addPoints(db, idea.submitter_id, pts);
       await db.execute('UPDATE ideas SET points_awarded = points_awarded + ? WHERE id=?', [pts, ideaId]);
@@ -2012,6 +2217,29 @@ export async function bulkReview(db, user, b) {
   return { success: true, processed, skipped_count: skipped.length, skipped };
 }
 
+/** An org_settings switch: '1' / 'true' is on; absent falls back to `dflt`. */
+export function flagOn(v, dflt = false) {
+  if (v === undefined || v === null || v === '') return dflt;
+  return ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase());
+}
+
+/** A real calendar date in YYYY-MM-DD form - not 2026-99-99, not 2026-02-30. */
+export function isRealDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s ?? ''));
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
+
+/** ROI and implementation belong to approved (or implemented) ideas only. */
+async function assertTrackable(db, ideaId, what) {
+  const [[row] = []] = await db.execute('SELECT status FROM ideas WHERE id=?', [ideaId]);
+  if (!row) throw notFound('Idea not found.');
+  if (!['Approved', 'Implemented'].includes(row.status)) {
+    throw conflict(`${what} can only be recorded once an idea is approved. This one is ${String(row.status).toLowerCase()}.`);
+  }
+}
+
 // UPDATE ROI
 export async function updateRoi(db, user, b) {
   const ideaId = Number(b.idea_id) || 0;
@@ -2022,15 +2250,22 @@ export async function updateRoi(db, user, b) {
   const validTypes = ['cost_saving', 'time_saving', 'quality_improvement', 'revenue_increase', 'other'];
   if (!ideaId) throw badRequest('idea_id required.');
   if (roiType && !validTypes.includes(roiType)) throw badRequest('Invalid roi_type.');
+  // GTM-011. "abc" became NaN, was stored as 0 and showed as "ROI Updated: : NaN" on every
+  // dashboard; and ROI could be recorded on an idea nobody had approved yet.
+  if (roiValue !== null && (!Number.isFinite(roiValue) || Math.abs(roiValue) >= 1e13)) {
+    throw badRequest('Enter the ROI as a number, for example 50000.');
+  }
+  await assertTrackable(db, ideaId, 'ROI');
 
   await db.execute(
     'UPDATE ideas SET roi_value=?, roi_type=?, roi_description=?, updated_at=NOW() WHERE id=?',
     [roiValue, roiType || null, roiDesc, ideaId]
   );
 
+  const roiLabel = roiType ? ucwords(roiType.replace(/_/g, ' ')) : '';
+  const roiAmount = roiValue !== null ? numberFormat(roiValue, 2) : '';
   await addWorkflow(db, ideaId, user.id, 'ROI Updated',
-    (roiType ? ucwords(roiType.replace(/_/g, ' ')) : '') +
-    (roiValue !== null ? ': ' + numberFormat(roiValue, 2) : ''));
+    [roiLabel, roiAmount].filter(Boolean).join(': ') || null);
 
   return { success: true };
 }
@@ -2045,6 +2280,14 @@ export async function updateImplementation(db, user, b) {
   const validStatuses = ['not_started', 'in_progress', 'completed', 'on_hold'];
   if (!ideaId) throw badRequest('idea_id required.');
   if (implStatus && !validStatuses.includes(implStatus)) throw badRequest('Invalid implementation_status.');
+  if (targetDate && !isRealDate(targetDate)) {
+    throw badRequest('Enter the target date as a real date (YYYY-MM-DD).');
+  }
+  if (ownerId) {
+    const [[owner] = []] = await db.execute("SELECT id FROM users WHERE id=? AND status='active'", [ownerId]);
+    if (!owner) throw badRequest('Choose an active person in this organisation as the implementation owner.');
+  }
+  await assertTrackable(db, ideaId, 'Implementation tracking');
 
   await db.execute(
     'UPDATE ideas SET implementation_owner_id=?, implementation_target_date=?, implementation_status=?, updated_at=NOW() WHERE id=?',

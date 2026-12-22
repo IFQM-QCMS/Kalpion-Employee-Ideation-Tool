@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { userImportApi } from '../services/api';
+import { userImportApi, errorMessage } from '../services/api';
 
 // Mirrors COLUMNS in backend/src/services/userImportService.js: which sheet columns a NEW
 // account needs. The legend under the template button is built from this.
@@ -31,7 +31,7 @@ export default function BulkImportModal({ onClose, onImported, mode = 'create' }
 
   async function handleTemplate() {
     try { await userImportApi.downloadTemplate(); }
-    catch { showToast(t('msg.network_error'), 'danger'); }
+    catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   async function handleFile(f) {

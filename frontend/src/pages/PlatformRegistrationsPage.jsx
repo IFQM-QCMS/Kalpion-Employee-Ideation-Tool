@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo, Fragment } from 'react';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { platformApi } from '../services/api';
+import { platformApi, errorMessage } from '../services/api';
 import InfoDot from '../components/InfoDot';
 import Pager, { usePager } from '../components/Pager';
-import { fmtDate } from '../utils/helpers';
+import { fmtDate, fmtDateTime } from '../utils/helpers';
+import { PageHeader } from '../components/UI';
 
 // Platform Registrations.
 
@@ -78,7 +79,7 @@ function EmailWhitelist() {
     try {
       const res = await platformApi.emailWhitelist();
       if (res.data.success) setEntries(res.data.entries || []);
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   async function add(e) {
@@ -101,7 +102,7 @@ function EmailWhitelist() {
       await platformApi.emailWhitelistRemove(row.id);
       showToast(t('pa.wl_removed'), 'success');
       load();
-    } catch { showToast(t('msg.server_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.server_error')), 'danger'); }
   }
 
   return (
@@ -195,9 +196,7 @@ export default function PlatformRegistrationsPage() {
         setRows(res.data.registrations || []);
         setCounts(res.data.counts || { pending: 0, approved: 0, rejected: 0 });
       }
-    } catch {
-      showToast(t('msg.network_error'), 'danger');
-    }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
     setLoading(false);
   }
 
@@ -252,10 +251,11 @@ export default function PlatformRegistrationsPage() {
     setBusy(false);
   }
 
-  const fmt = (d) => (d ? new Date(d).toLocaleString() : null);
+  const fmt = (d) => (d ? fmtDateTime(d) : null);
 
   return (
     <>
+      <PageHeader title={t('nav.registrations')} subtitle={t('ph.registrations_sub')} />
       {/* One-time credential. Deliberately not a toast: it must stay on screen until the operator has copied it, because it cannot be shown again. */}
       {approving && (
         <ApprovalDialog reg={approving} busy={busy}

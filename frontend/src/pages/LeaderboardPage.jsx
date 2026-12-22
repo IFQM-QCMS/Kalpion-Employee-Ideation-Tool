@@ -2,10 +2,12 @@ import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useLang } from '../context/LangContext';
-import { leaderboardApi, exportApi } from '../services/api';
+import { leaderboardApi, exportApi, errorMessage } from '../services/api';
 import { scoreBadgeClass, engagementIndex, isPrivileged } from '../utils/helpers';
 import InfoDot from '../components/InfoDot';
 import { drawPersonalCard, drawPodiumCard, canvasToBlob, shareImage } from '../utils/shareCard';
+import { PageHeader } from '../components/UI';
+import { ChartCard, BarList, fmtNum } from '../components/Charts';
 
 const PERIODS = [
   { val:'all',       label:'lb.all' },
@@ -128,7 +130,7 @@ export default function LeaderboardPage() {
     try {
       const res = await leaderboardApi.get({ period });
       setData(res.data);
-    } catch { setError(t('msg.fail_leaderboard')); }
+    } catch (e) { setError(errorMessage(e, t('msg.fail_leaderboard'))); }
     setLoading(false);
   }
 
@@ -136,7 +138,7 @@ export default function LeaderboardPage() {
   useEffect(() => {
     if (!data) return;
     setTimeout(() => {
-      document.querySelectorAll('.progress-fill[data-w], #lb-departments .bar-fill[data-w]').forEach((bar, i) => {
+      document.querySelectorAll('.progress-fill[data-w]').forEach((bar, i) => {
         setTimeout(() => {
           bar.style.transition = 'width .8s cubic-bezier(.4,0,.2,1)';
           bar.style.width = bar.dataset.w + '%';
@@ -161,9 +163,7 @@ export default function LeaderboardPage() {
     setPdfBusy(true);
     try {
       await exportApi.leaderboardPdf(period);
-    } catch {
-      showToast(t('lb.pdf_failed'), 'danger');
-    }
+    } catch (e) { showToast(errorMessage(e, t('lb.pdf_failed')), 'danger'); }
     setPdfBusy(false);
   }
 
@@ -269,7 +269,7 @@ export default function LeaderboardPage() {
     try {
       await navigator.clipboard.writeText(text);
       showToast(t('lb.share_copied'), 'success');
-    } catch { showToast(t('msg.error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.error')), 'danger'); }
   }
 
   const activeIndivs = (data?.individuals || []).filter(u => Number(u.points) > 0 || Number(u.idea_count || u.ideas_count || 0) > 0);
@@ -281,6 +281,7 @@ export default function LeaderboardPage() {
 
   return (
     <>
+      <PageHeader title={t('nav.leaderboard')} subtitle={t('ph.leaderboard_sub')} />
       {hrOpen && (
         <div className="modal-overlay open" onClick={e => e.target === e.currentTarget && setHrOpen(false)}>
           <div className="modal" style={{ maxWidth:460 }}>
@@ -427,23 +428,16 @@ export default function LeaderboardPage() {
           </div>
 
           {/* Department bar chart */}
-          <div className="card">
-            <div style={{ fontWeight:700,fontSize:13,marginBottom:14,color:'var(--heading)' }}>{t('lb.by_dept')}</div>
+          <ChartCard title={t('lb.by_dept')} subtitle={t('ph.lb_dept_sub')}
+            figure={fmtNum(depts.reduce((a, d) => a + (Number(d.dept_points) || 0), 0))} figureLabel={t('ph.points_total')}
+            tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+            table={{ columns: [t('ph.department'), t('ph.points')], rows: depts.map((d) => [d.department || '-', fmtNum(d.dept_points || 0)]) }}>
             <div id="lb-departments">
-              <div className="bar-chart">
-                {depts.map(dep => (
-                  <div className="bar-row" key={dep.department||'-'}>
-                    <span className="bar-label">{(dep.department||'-').substring(0,12)}</span>
-                    <div className="bar-track">
-                      <div className="bar-fill" style={{ width:'0%',background:'linear-gradient(90deg,#374151,#6b7280)' }}
-                        data-w={Math.round((dep.dept_points||0)/maxDpt*100)}></div>
-                    </div>
-                    <span className="bar-val">{dep.dept_points||0}</span>
-                  </div>
-                ))}
-              </div>
+              {depts.length
+                ? <BarList data={depts.map((d) => ({ label: d.department || '-', value: Number(d.dept_points) || 0 }))} max={maxDpt} unit={` ${t('ph.pts')}`} />
+                : <div className="empty-state">{t('viz.no_data')}</div>}
             </div>
-          </div>
+          </ChartCard>
 
           {/* Top Scored Ideas */}
           <div className="card">

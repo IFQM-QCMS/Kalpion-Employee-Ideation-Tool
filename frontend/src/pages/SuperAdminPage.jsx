@@ -4,6 +4,21 @@ import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
 import { usersApi, ideasApi, scoreApi } from '../services/api';
 import { formatRole, timeAgo, translateStatus, fmtDate } from '../utils/helpers';
+import { PageHeader, StatTile } from '../components/UI';
+import { ChartCard, Donut, Legend, ColumnChart, STATUS_COLORS, STATUS_ORDER, fmtNum, pct } from '../components/Charts';
+
+const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+/** The last 12 calendar months, oldest first, with 0 for a month that had no submissions. */
+function last12(rows = []) {
+  const by = Object.fromEntries(rows.map((r) => [r.month, Number(r.count) || 0]));
+  const now = new Date(); const out = [];
+  for (let k = 11; k >= 0; k--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - k, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    out.push({ label: MON[d.getMonth()], title: `${MON[d.getMonth()]} ${d.getFullYear()}`, value: by[key] || 0 });
+  }
+  return out;
+}
 
 const ROLE_COLORS = {
   admin:'#374151', executive:'#4b5563', plant_head:'#52525b', senior_manager:'#6b7280', department_manager:'#d97706',
@@ -105,37 +120,37 @@ export default function SuperAdminPage() {
   });
 
   const kpiStrip = [
-    [t('dash.total'),       dash?.total||0,          'var(--heading)', t('sa.sub_excl_drafts')],
-    [t('status.review'),    pending,                 'var(--warning)', t('sa.sub_pending')],
-    [t('dash.approved'),    counts['Approved']||0,   'var(--success)', t('sa.sub_awaiting')],
-    [t('dash.implemented'), counts['Implemented']||0,'var(--primary)', t('sa.sub_completed')],
-    [t('pa.total_users'),   s.total||0,              'var(--heading)', t('sa.sub_breakdown', { a: s.admins||0, m: s.managers||0, e: s.employees||0 })],
-    [t('sa.executives'),    s.executives||0,         'var(--info)',    t('sa.sub_exec_accounts')],
+    [t('dash.total'),       STATUS_ORDER.reduce((a, st) => a + (Number(counts[st]) || 0), 0), 'bulb',  'primary', t('sa.sub_excl_drafts')],
+    [t('status.review'),    pending,                 'clock', 'warning', t('sa.sub_pending')],
+    [t('dash.approved'),    counts['Approved']||0,   'check', 'success', t('sa.sub_awaiting')],
+    [t('dash.implemented'), counts['Implemented']||0,'star',  'accent',  t('sa.sub_completed')],
+    [t('pa.total_users'),   s.total||0,              'users', 'info',    t('sa.sub_breakdown', { a: s.admins||0, m: s.managers||0, e: s.employees||0 })],
+    [t('sa.executives'),    s.executives||0,         'building', 'primary', t('sa.sub_exec_accounts')],
   ];
 
-  const statusColors = { 'Submitted':'#2563eb','Under Review':'#d97706','Approved':'#16a34a','Rejected':'#dc2626','Implemented':'#1a5299' };
+  const statusData = STATUS_ORDER.map((st) => ({ label: translateStatus(st, t), value: Number(counts[st]) || 0, color: STATUS_COLORS[st] }));
+  const statusTotal = statusData.reduce((a, d) => a + d.value, 0);
+  const monthly = last12(dash?.monthly || []);
+  const monthlyTotal = monthly.reduce((a, m) => a + m.value, 0);
 
   return (
     <>
-      <div style={{ display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12 }}>
-        <span style={{ fontSize:11,color:'var(--subtle)' }} id="sa-last-updated">{lastUpdated}</span>
-        <button className="btn btn-outline btn-sm" onClick={load}>↺ {t('btn.refresh')}</button>
-      </div>
+      <PageHeader title={t('nav.super_admin')} subtitle={t('ph.super_admin_sub')}
+        actions={<>
+          <span style={{ fontSize:11.5,color:'var(--subtle)' }} id="sa-last-updated">{lastUpdated}</span>
+          <button className="btn btn-outline btn-sm" onClick={load}>↺ {t('btn.refresh')}</button>
+        </>} />
 
       {/* KPI Strip */}
-      <div className="kpi-grid" id="sa-kpi-strip">
-        {kpiStrip.map(([label, val, color, sub]) => (
-          <div key={label} className="card kpi-card" style={{ '--kpi-accent': color, borderTop: `3px solid ${color}`, position: 'relative' }}>
-            <div className="kpi-val" style={{ color, fontSize: 26, fontWeight: 800, letterSpacing: '-.5px' }}>{val}</div>
-            <div className="kpi-label" style={{ fontWeight: 650, fontSize: 13 }}>{label}</div>
-            <div style={{ fontSize: 10.5, color: 'var(--subtle)', marginTop: 4, fontWeight: 550 }}>{sub}</div>
-          </div>
+      <div className="stat-grid" id="sa-kpi-strip">
+        {kpiStrip.map(([label, val, icon, tone, sub]) => (
+          <StatTile key={label} label={label} value={fmtNum(val)} icon={icon} tone={tone} hint={sub} />
         ))}
       </div>
 
-      <div className="tab-bar" style={{ marginTop:20 }}>
+      <div className="tab-bar" role="tablist" style={{ marginTop:20 }}>
         {TAB_KEYS.map((key, i) => (
-          <div key={key} className={`tab${tab===i?' active':''}`} onClick={() => setTab(i)}>{t(key)}</div>
+          <button type="button" role="tab" aria-selected={tab === i} key={key} className={`tab${tab === i ? ' active' : ''}`} onClick={() => setTab(i)}>{t(key)}</button>
         ))}
       </div>
 
@@ -143,20 +158,15 @@ export default function SuperAdminPage() {
       {tab === 0 && (
         <>
         <div className="grid-2" style={{ gap:20,marginTop:16 }}>
-          <div className="card">
-            <div style={{ fontWeight:700,fontSize:13,marginBottom:12 }}>{t('dash.status_dist')}</div>
-            <div className="bar-chart" id="sa-status-dist">
-              {Object.entries(statusColors).map(([s,color]) => (
-                <div className="bar-row" key={s}>
-                  <span className="bar-label">{translateStatus(s,t)}</span>
-                  <div className="bar-track">
-                    <div className="bar-fill" style={{ width:`${Math.round((counts[s]||0)/Math.max(Object.values(counts).reduce((a,b)=>a+b,0),1)*100)}%`,background:color }}></div>
-                  </div>
-                  <span className="bar-val">{counts[s]||0}</span>
-                </div>
-              ))}
+          <ChartCard title={t('dash.status_dist')} subtitle={t('viz.status_sub')}
+            figure={fmtNum(statusTotal)} figureLabel={t('viz.ideas')}
+            tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+            table={{ columns: [t('table.status'), t('viz.ideas'), '%'], rows: statusData.map((d) => [d.label, fmtNum(d.value), `${pct(d.value, statusTotal)}%`]) }}>
+            <div className="viz-donut-row" id="sa-status-dist">
+              <Donut data={statusData} size={160} centerValue={fmtNum(statusTotal)} centerLabel={t('viz.ideas')} ariaLabel={t('dash.status_dist')} />
+              <div style={{ flex: 1, minWidth: 160 }}><Legend items={statusData} /></div>
             </div>
-          </div>
+          </ChartCard>
           <div className="card">
             <div style={{ fontWeight:700,fontSize:13,marginBottom:12 }}>{t('dash.recent_activity')}</div>
             <div id="sa-recent-activity">
@@ -177,27 +187,17 @@ export default function SuperAdminPage() {
         </div>
 
         {/* Monthly submission activity (last 12 months) */}
-        <div className="card" style={{ marginTop:20 }}>
-          <div style={{ fontWeight:700,fontSize:13,marginBottom:12 }}>{t('sa.monthly_activity')}</div>
-          {!(dash?.monthly?.length)
-            ? <div style={{ color:'var(--subtle)',fontSize:13,padding:'10px 0' }}>{t('msg.no_ideas')}</div>
-            : (
-              <div className="bar-chart" id="sa-monthly-activity">
-                {dash.monthly.map((m) => {
-                  const max = Math.max(...dash.monthly.map(x => x.count), 1);
-                  return (
-                    <div className="bar-row" key={m.month}>
-                      <span className="bar-label">{m.month}</span>
-                      <div className="bar-track">
-                        <div className="bar-fill" style={{ width:`${Math.round(m.count/max*100)}%`,background:'var(--primary)' }}></div>
-                      </div>
-                      <span className="bar-val">{m.count}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            )
-          }
+        <div style={{ marginTop:20 }}>
+          <ChartCard title={t('sa.monthly_activity')} subtitle={t('viz.trend_sub')}
+            figure={fmtNum(monthlyTotal)} figureLabel={t('viz.last_12')}
+            tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+            table={{ columns: [t('viz.month'), t('viz.submitted')], rows: monthly.map((m) => [m.title, fmtNum(m.value)]) }}>
+            <div id="sa-monthly-activity">
+              {monthlyTotal
+                ? <ColumnChart data={monthly} valueLabel={t('viz.ideas_submitted')} average averageLabel={t('viz.average')} />
+                : <div className="empty-state">{t('msg.no_ideas')}</div>}
+            </div>
+          </ChartCard>
         </div>
         </>
       )}

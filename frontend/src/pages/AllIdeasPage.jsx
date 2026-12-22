@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { ideasApi, votesApi, exportApi, saveBlob } from '../services/api';
+import { ideasApi, votesApi, exportApi, saveBlob, errorMessage } from '../services/api';
 import { statusBadge, impactBadge, scoreBadgeClass, translateStatus, translateImpact,
          fmtDateTime, communityScore, isAdmin, isSuperAdmin } from '../utils/helpers';
 import IdeaDetailModal from '../components/IdeaDetailModal';
@@ -12,6 +12,7 @@ import BulkArchivePanel from '../components/BulkArchivePanel';
 import Pager, { usePager } from '../components/Pager';
 import VoteWidget from '../components/VoteWidget';
 import QcBadge from '../components/QcBadge';
+import { PageHeader } from '../components/UI';
 
 // Escape for the print window - that HTML is built by string concatenation, so React's
 // automatic escaping does not apply to it.
@@ -72,9 +73,7 @@ export default function AllIdeasPage() {
   async function downloadGist(idea) {
     try {
       await exportApi.ideaPdf(idea.id, idea.idea_code);
-    } catch {
-      showToast(t('msg.network_error'), 'danger');
-    }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   async function castVote(ideaId, voteType) {
@@ -82,7 +81,7 @@ export default function AllIdeasPage() {
       const res = await votesApi.communityVote({ idea_id: ideaId, vote_type: voteType });
       if (res.data.success) loadIdeas();
       else showToast(res.data.error || t('msg.error'), 'danger');
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   // CSV of the current view. Values are quoted and internal quotes doubled - an idea titled
@@ -116,7 +115,7 @@ export default function AllIdeasPage() {
         th{background:#f3f4f6}
       </style></head><body>
       <h1>IFQM - Ideas</h1>
-      <p>${ideas.length} idea(s) · exported ${new Date().toLocaleString()}</p>
+      <p>${ideas.length} idea(s) · exported ${new Date().toLocaleString('en-IN')}</p>
       <table><thead><tr>
         <th>Code</th><th>Title</th><th>Solution (gist)</th><th>{t('table.patentable')}</th><th>{t('table.submitter')}</th><th>Dept</th>
         <th>{t('table.impact')}</th><th>{t('table.score')}</th><th>Status</th><th>{t('table.datetime')}</th>
@@ -128,6 +127,7 @@ export default function AllIdeasPage() {
 
   return (
     <ScreenGuard>
+      <PageHeader title={t('nav.all_ideas')} subtitle={t('ph.all_ideas_sub')} />
       <div className="filter-bar">
         <input className="form-control" type="search" placeholder={t('filter.search_ideas')}
           value={search} onChange={e => setSearch(e.target.value)} style={{ maxWidth:260 }} />

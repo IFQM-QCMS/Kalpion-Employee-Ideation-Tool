@@ -3,12 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { ideasApi, votesApi, uploadApi, exportApi, ideaAdminApi } from '../services/api';
+import { ideasApi, votesApi, uploadApi, exportApi, ideaAdminApi, errorMessage } from '../services/api';
 import {
   statusBadge, impactBadge, scoreBadgeClass, scoreBandKey, scoreBandColour,
   translateStatus, translateImpact, translateAreas,
-  fmtDate, fmtDateTime, actionLabel, isPrivileged, communityScore,
-} from '../utils/helpers';
+  fmtDate, fmtDateTime, actionLabel, isPrivileged, communityScore, cleanComment } from '../utils/helpers';
 import ReviewActionModal from './ReviewActionModal';
 import AssignReviewersModal from './AssignReviewersModal';
 import ReviewerDecisionModal from './ReviewerDecisionModal';
@@ -98,7 +97,7 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
         setVoteData(vr.data);
         setCommData(cr.data);
       }).catch(() => {});
-    } catch { setError(t('msg.fail_idea')); }
+    } catch (e) { setError(errorMessage(e, t('msg.fail_idea'))); }
     setLoading(false);
   }
 
@@ -109,7 +108,7 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
         const [vr, cr] = await Promise.all([votesApi.stats({ idea_id: ideaId }), votesApi.communityStats({ idea_id: ideaId })]);
         setVoteData(vr.data); setCommData(cr.data);
       } else showToast(res.data.error || t('msg.error'), 'danger');
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   async function castRating(ideaId, rating) {
@@ -120,7 +119,7 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
         setVoteData(vr.data);
         showToast(`${t('community.rating_ok')}: ${rating}/5 Rating`, 'success');
       } else showToast(res.data.error || t('msg.error'), 'danger');
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   // Higher authorities in the review hierarchy can export the employee's idea as a
@@ -157,9 +156,7 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
     setExporting(true);
     try {
       await exportApi.ideaPdf(ideaId, idea?.idea_code);
-    } catch {
-      showToast(t('msg.network_error'), 'danger');
-    }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
     setExporting(false);
   }
 
@@ -217,9 +214,9 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
           </div>
 
           {/* Tabs */}
-          <div className="tab-bar" style={{ padding:'0 20px' }}>
+          <div className="tab-bar" role="tablist" style={{ padding:'0 20px' }}>
             {TAB_KEYS.map((key, i) => (
-              <div key={key} className={`tab${activeTab===i?' active':''}`} onClick={() => setActiveTab(i)}>{t(key)}</div>
+              <button type="button" role="tab" aria-selected={activeTab === i} key={key} className={`tab${activeTab === i ? ' active' : ''}`} onClick={() => setActiveTab(i)}>{t(key)}</button>
             ))}
           </div>
 
@@ -545,7 +542,7 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
                                     : rv.decision==='rejected' ? 'committee.rejected_count'
                                     : 'committee.pending_count')}
                                 </div>
-                                {rv.comment && <div style={{ fontSize:11,color:'var(--subtext)',marginTop:2,fontStyle:'italic' }}>"{rv.comment}"</div>}
+                                {cleanComment(rv.comment) && <div style={{ fontSize:11,color:'var(--subtext)',marginTop:2,fontStyle:'italic' }}>"{cleanComment(rv.comment)}"</div>}
                               </div>
                             </div>
                           );
@@ -567,7 +564,7 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
                         <div>
                           <div className="tl-title">{translateStatus(w.action, t)}</div>
                           <div className="tl-meta">{w.actor_name} · {fmtDateTime(w.created_at)}</div>
-                          {w.comment && <div className="tl-comment">{w.comment}</div>}
+                          {cleanComment(w.comment) && <div className="tl-comment">{cleanComment(w.comment)}</div>}
                         </div>
                       </div>
                     ))
@@ -665,9 +662,7 @@ function Attachment({ att, t }) {
     setBusy(true);
     try {
       await uploadApi.download(att.id, att.filename);
-    } catch {
-      showToast(t('msg.network_error'), 'danger');
-    }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
     setBusy(false);
   }
 

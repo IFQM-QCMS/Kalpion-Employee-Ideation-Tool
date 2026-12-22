@@ -6,6 +6,7 @@ import { platformApi } from '../services/api';
 import { fmtDate } from '../utils/helpers';
 import InfoDot from '../components/InfoDot';
 import Pager, { usePager } from '../components/Pager';
+import { PageHeader } from '../components/UI';
 
 // Platform Payments.
 
@@ -152,12 +153,7 @@ export default function PlatformBillingPage() {
 
   return (
     <>
-      <div style={{ marginBottom: 18 }}>
-        <h1 style={{ fontSize: 26, fontWeight: 800, color: 'var(--heading)', margin: 0, letterSpacing: '-.5px' }}>
-          {t('msgb.title')}
-        </h1>
-        <div style={{ fontSize: 13, color: 'var(--subtle)', marginTop: 4 }}>{t('msgb.sub')}</div>
-      </div>
+      <PageHeader title={t('msgb.title')} subtitle={t('msgb.sub')} />
 
       {/* Summary */}
       <div className="card" style={{ marginBottom: 16 }}>
@@ -217,11 +213,11 @@ export default function PlatformBillingPage() {
 
       {/* Controls */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
-        <div className="tab-bar" style={{ marginBottom: 0, flex: '1 1 auto' }}>
+        <div className="tab-bar" role="tablist" style={{ marginBottom: 0, flex: '1 1 auto' }}>
           {FILTERS.map(([key, label]) => (
-            <div key={key} className={`tab${filter === key ? ' active' : ''}`} onClick={() => setFilter(key)}>
+            <button type="button" role="tab" aria-selected={filter === key} key={key} className={`tab${filter === key ? ' active' : ''}`} onClick={() => setFilter(key)}>
               {t(label)}
-            </div>
+            </button>
           ))}
         </div>
         <input className="form-control" style={{ maxWidth: 220 }} value={search}
@@ -303,7 +299,7 @@ export default function PlatformBillingPage() {
                 })}
               </tbody>
             </table>
-          <Pager {...pager} noun="organizations" />
+          <Pager {...pager} noun="organisations" />
           </div>
         )}
       </div>

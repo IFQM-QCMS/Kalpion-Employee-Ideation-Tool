@@ -9,6 +9,7 @@ import AppShell from './components/Layout/AppShell';
 import ErrorBoundary from './components/ErrorBoundary';
 import PageMeta from './components/PageMeta';
 import NotFoundPage from './pages/NotFoundPage';
+import { ROLE_PRIV, ROLE_REPORTS } from './utils/helpers';
 
 /*
  * KAL-033: every page used to be a static import, so the landing page and the sign-in screen -
@@ -51,6 +52,14 @@ const HelpPage                  = lazy(() => import('./pages/HelpPage'));
 const UserGuidePage             = lazy(() => import('./pages/UserGuidePage'));
 const RewardsPage               = lazy(() => import('./pages/RewardsPage'));
 const PlatformVerifyPage        = lazy(() => import('./pages/PlatformVerifyPage'));
+const LegalPage                 = lazy(() => import('./pages/LegalPage'));
+
+// Who may open each restricted screen - the same lists the sidebar uses to show the item, so a
+// screen is reachable by URL exactly when it is reachable from the menu.
+const REVIEWERS = ROLE_PRIV;
+const REPORTERS = ROLE_REPORTS;
+const ORG_ADMIN = ['admin', 'super_admin'];
+const PLATFORM  = ['platform_admin'];
 
 // Same spinner PrivateRoute/PublicRoute already show while auth is resolving, reused here so a
 // lazy chunk loading looks identical rather than like a second, different kind of wait.
@@ -118,9 +127,22 @@ function PublicRoute({ children }) {
  */
 function RoleRoute({ allow, children }) {
   const { user } = useAuth();
-  if (user && !allow.includes(user.role)) return <Navigate to="/dashboard" replace />;
+  if (user && !allow.includes(user.role)) {
+    const home = user.role === 'platform_admin' ? '/platform'
+      : user.role === 'super_admin' ? '/super-admin' : '/dashboard';
+    return <Navigate to={home} replace />;
+  }
   return children;
 }
+
+/** A signed-in screen inside the app shell, optionally limited to some roles. */
+const Page = ({ allow, children }) => (
+  <PrivateRoute>
+    {allow
+      ? <RoleRoute allow={allow}><AppShell>{children}</AppShell></RoleRoute>
+      : <AppShell>{children}</AppShell>}
+  </PrivateRoute>
+);
 
 function AppRoutes() {
   return (
@@ -135,35 +157,41 @@ function AppRoutes() {
         <Route path="/app" element={<PrivateRoute><AppShell /></PrivateRoute>}>
           <Route index element={<Navigate to="/dashboard" replace />} />
         </Route>
-        <Route path="/dashboard"       element={<PrivateRoute><AppShell><DashboardPage /></AppShell></PrivateRoute>} />
-        <Route path="/my-ideas"        element={<PrivateRoute><AppShell><MyIdeasPage /></AppShell></PrivateRoute>} />
-        <Route path="/submit"          element={<PrivateRoute><AppShell><SubmitPage /></AppShell></PrivateRoute>} />
-        <Route path="/review"          element={<PrivateRoute><AppShell><ReviewQueuePage /></AppShell></PrivateRoute>} />
-        <Route path="/all-ideas"       element={<PrivateRoute><AppShell><AllIdeasPage /></AppShell></PrivateRoute>} />
-        <Route path="/rejected"        element={<PrivateRoute><AppShell><RejectedIdeasPage /></AppShell></PrivateRoute>} />
-        <Route path="/board"           element={<PrivateRoute><AppShell><BoardPage /></AppShell></PrivateRoute>} />
-        <Route path="/challenges"      element={<PrivateRoute><AppShell><ChallengesPage /></AppShell></PrivateRoute>} />
-        <Route path="/audit"           element={<PrivateRoute><AppShell><AuditPage /></AppShell></PrivateRoute>} />
-        <Route path="/leaderboard"     element={<PrivateRoute><AppShell><LeaderboardPage /></AppShell></PrivateRoute>} />
+        <Route path="/dashboard"       element={<Page><DashboardPage /></Page>} />
+        <Route path="/my-ideas"        element={<Page><MyIdeasPage /></Page>} />
+        <Route path="/submit"          element={<Page><SubmitPage /></Page>} />
+        <Route path="/review"          element={<Page allow={REVIEWERS}><ReviewQueuePage /></Page>} />
+        <Route path="/all-ideas"       element={<Page><AllIdeasPage /></Page>} />
+        <Route path="/rejected"        element={<Page><RejectedIdeasPage /></Page>} />
+        <Route path="/board"           element={<Page><BoardPage /></Page>} />
+        <Route path="/challenges"      element={<Page><ChallengesPage /></Page>} />
+        <Route path="/audit"           element={<Page allow={REPORTERS}><AuditPage /></Page>} />
+        <Route path="/leaderboard"     element={<Page><LeaderboardPage /></Page>} />
         {/* Rewards & Recognition - the leaderboard as a document HR can act on. */}
-        <Route path="/rewards"         element={<PrivateRoute><AppShell><RewardsPage /></AppShell></PrivateRoute>} />
-        <Route path="/analytics"       element={<PrivateRoute><AppShell><AnalyticsPage /></AppShell></PrivateRoute>} />
-        <Route path="/admin"           element={<PrivateRoute><RoleRoute allow={['admin','super_admin']}><AppShell><AdminPage /></AppShell></RoleRoute></PrivateRoute>} />
-        <Route path="/super-admin"     element={<PrivateRoute><RoleRoute allow={['super_admin']}><AppShell><SuperAdminPage /></AppShell></RoleRoute></PrivateRoute>} />
-        <Route path="/profile"         element={<PrivateRoute><AppShell><ProfilePage /></AppShell></PrivateRoute>} />
-        <Route path="/billing"        element={<PrivateRoute><AppShell><BillingPage /></AppShell></PrivateRoute>} />
-        <Route path="/support"         element={<PrivateRoute><AppShell><SupportPage /></AppShell></PrivateRoute>} />
-        {/* One route for all three manuals - the page picks by role, so nobody has to work out which of them is theirs. */}
-        <Route path="/user-guide"      element={<PrivateRoute><AppShell><UserGuidePage /></AppShell></PrivateRoute>} />
-        <Route path="/help"            element={<PrivateRoute><AppShell><HelpPage /></AppShell></PrivateRoute>} />
-        <Route path="/platform"        element={<PrivateRoute><AppShell><PlatformDashPage /></AppShell></PrivateRoute>} />
-        <Route path="/platform/registrations" element={<PrivateRoute><AppShell><PlatformRegistrationsPage /></AppShell></PrivateRoute>} />
-        <Route path="/platform/tickets" element={<PrivateRoute><AppShell><PlatformTicketsPage /></AppShell></PrivateRoute>} />
-        <Route path="/platform/settings" element={<PrivateRoute><AppShell><PlatformSettingsPage /></AppShell></PrivateRoute>} />
-        <Route path="/platform/logins"   element={<PrivateRoute><AppShell><PlatformLoginsPage /></AppShell></PrivateRoute>} />
-        <Route path="/platform/plans"    element={<PrivateRoute><AppShell><PlatformPlansPage /></AppShell></PrivateRoute>} />
-        <Route path="/platform/billing"  element={<PrivateRoute><AppShell><PlatformBillingPage /></AppShell></PrivateRoute>} />
-        <Route path="/platform/tenants/:id" element={<PrivateRoute><AppShell><PlatformTenantsPage /></AppShell></PrivateRoute>} />
+        <Route path="/rewards"         element={<Page allow={REPORTERS}><RewardsPage /></Page>} />
+        <Route path="/analytics"       element={<Page allow={REPORTERS}><AnalyticsPage /></Page>} />
+        <Route path="/admin"           element={<Page allow={['admin','super_admin']}><AdminPage /></Page>} />
+        <Route path="/super-admin"     element={<Page allow={['super_admin']}><SuperAdminPage /></Page>} />
+        <Route path="/profile"         element={<Page><ProfilePage /></Page>} />
+        {/* What the organisation pays is the organisation admin's business, not every employee's. */}
+        <Route path="/billing"         element={<Page allow={ORG_ADMIN}><BillingPage /></Page>} />
+        <Route path="/support"         element={<Page><SupportPage /></Page>} />
+        {/* One route for all three manuals - the page picks by role. */}
+        <Route path="/user-guide"      element={<Page><UserGuidePage /></Page>} />
+        <Route path="/help"            element={<Page><HelpPage /></Page>} />
+        {/* The platform console: platform admins only. A tenant user used to get the console's
+            shell with every request failing 401 behind it. */}
+        <Route path="/platform"        element={<Page allow={PLATFORM}><PlatformDashPage /></Page>} />
+        <Route path="/platform/registrations" element={<Page allow={PLATFORM}><PlatformRegistrationsPage /></Page>} />
+        <Route path="/platform/tickets" element={<Page allow={PLATFORM}><PlatformTicketsPage /></Page>} />
+        <Route path="/platform/settings" element={<Page allow={PLATFORM}><PlatformSettingsPage /></Page>} />
+        <Route path="/platform/logins"   element={<Page allow={PLATFORM}><PlatformLoginsPage /></Page>} />
+        <Route path="/platform/plans"    element={<Page allow={PLATFORM}><PlatformPlansPage /></Page>} />
+        <Route path="/platform/billing"  element={<Page allow={PLATFORM}><PlatformBillingPage /></Page>} />
+        <Route path="/platform/tenants/:id" element={<Page allow={PLATFORM}><PlatformTenantsPage /></Page>} />
+        {/* Public legal pages - linked from the landing page and the sign-in screen. */}
+        <Route path="/privacy" element={<LegalPage kind="privacy" />} />
+        <Route path="/terms"   element={<LegalPage kind="terms" />} />
         {/* A page, not a silent redirect. */}
         <Route path="*" element={<NotFoundPage />} />
         </Routes>

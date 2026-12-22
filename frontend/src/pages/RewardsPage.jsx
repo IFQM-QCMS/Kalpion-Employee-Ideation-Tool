@@ -3,6 +3,8 @@ import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
 import { rewardsApi } from '../services/api';
 import { formatRole } from '../utils/helpers';
+import { PageHeader, StatTile } from '../components/UI';
+import { ChartCard, BarList, StackedBar, Legend, fmtNum, pct } from '../components/Charts';
 
 // Rewards & Recognition.
 
@@ -70,14 +72,7 @@ export default function RewardsPage() {
 
   return (
     <>
-      <div style={{ marginBottom: 20 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 800, color: 'var(--heading)', margin: 0, letterSpacing: '-.4px' }}>
-          {t('rr.title')}
-        </h1>
-        <div style={{ fontSize: 13, color: 'var(--subtle)', marginTop: 3 }}>
-          {t('rr.subtitle')}
-        </div>
-      </div>
+      <PageHeader title={t('rr.title')} subtitle={t('rr.subtitle')} />
 
       {/* Period */}
       <div className="card" style={{ padding: '16px 18px' }}>
@@ -160,13 +155,42 @@ export default function RewardsPage() {
 
       {!loading && !error && totals && (
         <>
-          <div className="kpi-grid" style={{ marginTop: 16 }}>
-            <Stat label={t('rr.k_people')} value={totals.people} accent="#0b2545" />
-            <Stat label={t('rr.k_ideas')} value={totals.ideas} accent="#1a5299" />
-            <Stat label={t('rr.k_approved')} value={totals.approved} accent="#177245" />
-            <Stat label={t('rr.k_implemented')} value={totals.implemented} accent="#8a6d1f" />
-            <Stat label={t('rr.k_points')} value={totals.points} accent="#7a2e6d" />
+          <div className="stat-grid" style={{ marginTop: 16 }}>
+            <StatTile icon="users" tone="primary" label={t('rr.k_people')} value={fmtNum(totals.people)} />
+            <StatTile icon="bulb" tone="info" label={t('rr.k_ideas')} value={fmtNum(totals.ideas)} />
+            <StatTile icon="check" tone="success" label={t('rr.k_approved')} value={fmtNum(totals.approved)}
+              hint={totals.ideas ? t('viz.of_n', { a: fmtNum(totals.approved), n: fmtNum(totals.ideas) }) : ''} />
+            <StatTile icon="star" tone="accent" label={t('rr.k_implemented')} value={fmtNum(totals.implemented)}
+              hint={totals.ideas ? t('viz.of_n', { a: fmtNum(totals.implemented), n: fmtNum(totals.ideas) }) : ''} />
+            <StatTile icon="trophy" tone="warning" label={t('rr.k_points')} value={fmtNum(totals.points)} />
           </div>
+
+          {data.people.length > 0 && (() => {
+            const top = [...data.people].sort((a, b) => (Number(b.points_period) || 0) - (Number(a.points_period) || 0)).slice(0, 10);
+            const approvedOnly = Math.max(0, (Number(totals.approved) || 0) - (Number(totals.implemented) || 0));
+            const other = Math.max(0, (Number(totals.ideas) || 0) - approvedOnly - (Number(totals.implemented) || 0));
+            const split = [
+              { label: t('dash.implemented'), value: Number(totals.implemented) || 0, color: 'var(--st-implemented)' },
+              { label: t('ph.approved_only'), value: approvedOnly, color: 'var(--st-approved)' },
+              { label: t('ph.not_yet_approved'), value: other, color: 'var(--st-draft)' },
+            ];
+            return (
+              <div className="viz-grid" style={{ marginTop: 16 }}>
+                <ChartCard title={t('ph.rr_top')} subtitle={t('ph.rr_top_sub')}
+                  tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+                  table={{ columns: [t('rr.col_name'), t('rr.col_dept'), t('rr.col_points')], rows: top.map((p) => [p.name, p.department || '-', fmtNum(p.points_period || 0)]) }}>
+                  <BarList data={top.map((p) => ({ label: p.name, value: Number(p.points_period) || 0, sub: p.department || '' }))} unit={` ${t('ph.pts')}`} />
+                </ChartCard>
+                <ChartCard title={t('ph.rr_outcome')} subtitle={t('ph.rr_outcome_sub')}
+                  figure={fmtNum(totals.ideas)} figureLabel={t('viz.ideas')}
+                  tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+                  table={{ columns: [t('viz.band'), t('viz.ideas'), '%'], rows: split.map((d) => [d.label, fmtNum(d.value), `${pct(d.value, totals.ideas)}%`]) }}>
+                  <StackedBar data={split} ariaLabel={t('ph.rr_outcome')} />
+                  <div style={{ marginTop: 16 }}><Legend items={split} /></div>
+                </ChartCard>
+              </div>
+            );
+          })()}
 
           <div className="card" style={{ marginTop: 16, overflowX: 'auto' }}>
             {!data.people.length ? (
@@ -222,16 +246,5 @@ export default function RewardsPage() {
         </>
       )}
     </>
-  );
-}
-
-function Stat({ label, value, accent }) {
-  return (
-    <div className="card" style={{ padding: '16px 18px', borderTop: `4px solid ${accent}`, borderRadius: 12 }}>
-      <div style={{ color: accent, fontSize: 28, fontWeight: 800, letterSpacing: '-.5px', lineHeight: 1.1 }}>
-        {value}
-      </div>
-      <div style={{ fontWeight: 650, fontSize: 12.5, color: 'var(--heading)', marginTop: 6 }}>{label}</div>
-    </div>
   );
 }

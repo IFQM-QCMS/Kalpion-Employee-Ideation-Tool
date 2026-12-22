@@ -4,6 +4,7 @@ import { ideasApi } from '../services/api';
 import { impactBadge, translateImpact, fmtDate } from '../utils/helpers';
 import IdeaDetailModal from '../components/IdeaDetailModal';
 import ScreenGuard from '../components/ScreenGuard';
+import { PageHeader } from '../components/UI';
 
 // Rejected ideas - MOM §13.5 / §14.1.
 export default function RejectedIdeasPage() {
@@ -25,11 +26,8 @@ export default function RejectedIdeasPage() {
 
   return (
     <ScreenGuard>
+      <PageHeader title={t('dash.rejected_title')} subtitle={t('dash.rejected_sub')} />
       <div className="card" style={{ marginBottom: 16 }}>
-        <div className="card-title" style={{ margin: '0 0 4px' }}>{t('dash.rejected_title')}</div>
-        <p style={{ fontSize: 12.5, color: 'var(--text-muted)', margin: '0 0 12px' }}>
-          {t('dash.rejected_sub')}
-        </p>
         <input className="form-control" type="search" placeholder={t('filter.search_ideas')}
           value={search} onChange={(e) => setSearch(e.target.value)} style={{ maxWidth: 300 }} />
       </div>

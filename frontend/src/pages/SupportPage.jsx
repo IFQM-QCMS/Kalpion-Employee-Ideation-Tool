@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { supportApi } from '../services/api';
+import { supportApi, errorMessage } from '../services/api';
 import { isAdmin, isSuperAdmin, fmtDate } from '../utils/helpers';
+import { PageHeader } from '../components/UI';
 
 // Support - the tenant's side of the channel to IFQM.
 export const STATUS_STYLE = {
@@ -46,15 +47,9 @@ export default function SupportPage() {
 
   return (
     <>
-      <div style={{ display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:12,flexWrap:'wrap',marginBottom:18 }}>
-        <div>
-          <h1 style={{ fontSize:22,fontWeight:800,color:'var(--heading)',margin:0 }}>{t('sup.title')}</h1>
-          <div style={{ fontSize:12,color:'var(--subtle)',marginTop:4 }}>
-            {orgWide ? t('sup.sub_admin') : t('sup.sub_user')}
-          </div>
-        </div>
-        <button className="btn btn-primary" onClick={() => setShowNew(true)}>{t('sup.raise')}</button>
-      </div>
+      <PageHeader title={t('sup.title')} subtitle={orgWide ? t('sup.sub_admin') : t('sup.sub_user')} actions={<>
+          <button className="btn btn-primary" onClick={() => setShowNew(true)}>{t('sup.raise')}</button>
+        </>} />
 
       <div className="card" style={{ display:'flex',gap:10,alignItems:'center',flexWrap:'wrap' }}>
         <select className="form-control" style={{ width:180 }} value={status} onChange={(e) => setStatus(e.target.value)}>
@@ -209,7 +204,7 @@ function TicketThreadModal({ id, onClose, t, showToast }) {
     try {
       const res = await supportApi.get(id);
       if (res.data.success) setData(res.data);
-    } catch { showToast(t('msg.fail_load'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.fail_load')), 'danger'); }
   }
 
   async function send() {

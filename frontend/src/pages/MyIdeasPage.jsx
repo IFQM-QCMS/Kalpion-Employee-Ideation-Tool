@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useLang } from '../context/LangContext';
-import { ideasApi } from '../services/api';
+import { ideasApi, errorMessage } from '../services/api';
 import { statusBadge, impactBadge, scoreBadgeClass, translateStatus, translateImpact, translateAreas, fmtDateTime, engagementIndex } from '../utils/helpers';
 import IdeaDetailModal from '../components/IdeaDetailModal';
 import QcBadge from '../components/QcBadge';
 import Pager, { usePager } from '../components/Pager';
+import { PageHeader } from '../components/UI';
 
 function EngBadge({ aiScore, avgRating, voteCount, t }) {
   const ei = engagementIndex(aiScore, avgRating, voteCount);
@@ -58,7 +59,7 @@ export default function MyIdeasPage() {
       const list = res.data.ideas || [];
       setAll(list);
       setIdeas(list);
-    } catch { setError(t('msg.fail_ideas')); }
+    } catch (e) { setError(errorMessage(e, t('msg.fail_ideas'))); }
     setLoading(false);
   }
 
@@ -73,6 +74,7 @@ export default function MyIdeasPage() {
 
   return (
     <>
+      <PageHeader title={t('nav.my_ideas')} subtitle={t('ph.my_ideas_sub')} />
       {/* Filter bar */}
       <div className="filter-bar">
         <input

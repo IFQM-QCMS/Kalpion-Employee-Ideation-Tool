@@ -177,21 +177,35 @@ export default function Topbar({ onToggleSidebar, mobile = false }) {
 
         {!mobile && (
         <div className={`lang-wrap${showLang ? ' open' : ''}`}>
-          <button className="lang-toggle" id="lang-btn" onClick={handleLangToggle}>
+          <button className="lang-toggle" id="lang-btn" onClick={handleLangToggle}
+            aria-haspopup="menu" aria-expanded={showLang} aria-label={`${t('topbar.language')}: ${LANG_NAMES[lang] || 'English'}`}
+            onKeyDown={(e) => { if (e.key === 'Escape') setShowLang(false); }}>
             {LANG_LABELS[lang] || 'EN'}
           </button>
           {showLang && (
-            <div className="lang-menu" ref={langMenuRef}>
+            <div className="lang-menu" ref={langMenuRef} role="menu" aria-label={t('topbar.language')}
+              onKeyDown={(e) => {
+                // Arrow keys move between languages; Escape closes and returns to the button.
+                const items = [...e.currentTarget.querySelectorAll('.lang-opt')];
+                const i = items.indexOf(document.activeElement);
+                if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+                else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+                else if (e.key === 'Escape') { setShowLang(false); document.getElementById('lang-btn')?.focus(); }
+              }}>
               {SUPPORTED_LANGS.map(l => (
-                <div
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={lang === l}
                   key={l}
                   className={`lang-opt${lang === l ? ' active' : ''}`}
                   data-lang={l}
-                  onClick={() => { setLang(l); setShowLang(false); }}
+                  lang={l}
+                  onClick={() => { setLang(l); setShowLang(false); document.getElementById('lang-btn')?.focus(); }}
                 >
                   <span className="lang-opt-code">{LANG_LABELS[l]}</span>
                   <span>{LANG_NAMES[l]}</span>
-                </div>
+                </button>
               ))}
             </div>
           )}

@@ -5,6 +5,7 @@ import { useLang } from '../context/LangContext';
 import { isPrivileged, isAdmin } from '../utils/helpers';
 import { exportApi } from '../services/api';
 import { useNavigate } from 'react-router-dom';
+import { PageHeader } from '../components/UI';
 
 // Help, written for the person using the product rather than the person who built it.
 
@@ -183,14 +184,7 @@ export default function HelpPage() {
 
   return (
     <>
-      <div style={{ marginBottom: 18 }}>
-        <h1 style={{ fontSize: 26, fontWeight: 800, color: 'var(--heading)', margin: 0, letterSpacing: '-.5px' }}>
-          Help
-        </h1>
-        <div style={{ fontSize: 13, color: 'var(--subtle)', marginTop: 4 }}>
-          The questions people ask most, answered plainly.
-        </div>
-      </div>
+      <PageHeader title={"Help"} subtitle={"The questions people ask most, answered plainly."} />
 
       {/* The manual. It has existed in docs/ since it was written and nothing in the product pointed at it, so the only people who ever saw it were the ones sent a copy by hand. */}
       <div className="card" style={{ marginBottom: 18, display: 'flex', gap: 14,

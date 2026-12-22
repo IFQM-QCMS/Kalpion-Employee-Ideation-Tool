@@ -148,8 +148,12 @@ export const mySubscription = asyncHandler(async (req, res) => {
 
   const full = await subscriptionService.subscriptionFor(tenantId);
   const { history, ...rest } = full;
+  // Everyone needs to know whether access is about to stop; only the administrators who pay
+  // need to see what the plan costs.
+  const isAdmin = ['admin', 'super_admin'].includes(req.user?.role);
   return respond(res, {
     ...rest,
+    plan: isAdmin ? rest.plan : null,
     subscription: rest.subscription ? {
       ...rest.subscription,
       billing_note: undefined,   // an internal note, not something to show a customer

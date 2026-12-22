@@ -89,7 +89,16 @@ export async function login({ email, password, orgSlug, host, meta = {} }) {
 
   if (!email || !password) throw badRequest('Enter your username, email or mobile number, and your password.');
 
-  const loginId = `${email.toLowerCase()}|${cleanSlug || 'default'}`;
+  /*
+   * GTM-007. The counter used to be keyed on identifier + organisation code. The code is
+   * optional (the directory finds the organisation without it), so after five wrong passwords
+   * the same account could simply be tried again with its code typed in - a fresh counter
+   * every time. The account is what is being guessed at, so the account is what is counted:
+   * one key per person however they write their identifier.
+   */
+  const phoneDigits = normalizePhone(email);
+  const loginId = `id:${isEmail(email) ? email.toLowerCase()
+    : phoneDigits ? String(phoneDigits).slice(-10) : email.toLowerCase()}`;
 
   // Lockout check
   const attempts = await getFailedAttempts(loginId);

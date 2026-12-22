@@ -177,3 +177,17 @@ export function canViewReports(role) { return ROLE_REPORTS.includes(role); }
 export function isAdmin(role) { return role === 'admin'; }
 export function isSuperAdmin(role) { return role === 'super_admin'; }
 export function isPlatformAdmin(role) { return role === 'platform_admin'; }
+
+/**
+ * A workflow comment fit to show. Rows written before ROI was validated can read
+ * "ROI Updated: : NaN" - a value that was never a number. The "NaN" (and the colons left
+ * dangling in front of it) is dropped so old history reads "ROI Updated" instead.
+ */
+export function cleanComment(text) {
+  if (text == null) return '';
+  return String(text)
+    .replace(/(\s*:)+\s*NaN\b/g, '')
+    .replace(/\bNaN\b/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}

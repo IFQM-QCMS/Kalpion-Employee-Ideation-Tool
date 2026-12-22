@@ -24,6 +24,10 @@ function buildVisibilityClause(user, params) {
 function csvField(v) {
   if (v === null || v === undefined) v = '';
   v = String(v);
+  // GTM-010: a cell that starts with = + - @ (or a tab / CR) is run as a formula by Excel and
+  // Sheets - an idea titled =HYPERLINK(...) became a live link in the admin's spreadsheet.
+  // A leading apostrophe makes it text. Plain numbers (e.g. -5, +91...) are left alone.
+  if (/^[=+\-@\t\r]/.test(v) && !/^[+-]?\d[\d.,\s]*$/.test(v)) v = `'${v}`;
   return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
 }
 const csvRow = (arr) => arr.map(csvField).join(',') + '\n';

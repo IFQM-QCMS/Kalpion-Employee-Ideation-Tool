@@ -12,6 +12,7 @@ import { badRequest, ApiError } from '../utils/respond.js';
 import config from '../config/index.js';
 import { IDEA_SECTIONS } from './ideaSections.js';
 import { platformFileCeilingMb } from './platformSettingsService.js';
+import { assertPublicHost } from '../utils/netGuard.js';
 
 // The ceiling no organisation may exceed.
 
@@ -216,6 +217,10 @@ export async function updateSettings(db, body) {
      * organisation could store 0, or 99999, which quietly means no idea is ever overdue.
      * The same bound, in both places.
      */
+    // An SMTP host is a host the SERVER dials - it must be on the public internet.
+    if (key === 'smtp_host' && String(value).trim()) {
+      await assertPublicHost(String(value).trim(), 'SMTP host');
+    }
     if (key === 'review_sla_days' || key === 'escalation_days') {
       value = String(Math.max(1, Math.min(365, parseInt(value, 10) || 1)));
     }
@@ -256,6 +261,7 @@ export async function sendTestEmail(db, user) {
   if (!String(settings.smtp_host || '').trim()) {
     throw badRequest('SMTP host is not configured. Please save SMTP settings first.');
   }
+  await assertPublicHost(String(settings.smtp_host).trim(), 'SMTP host');
 
   const [rows] = await db.execute('SELECT email, name FROM users WHERE id = ? LIMIT 1', [user.id]);
   const toEmail = rows[0]?.email || user.email || '';

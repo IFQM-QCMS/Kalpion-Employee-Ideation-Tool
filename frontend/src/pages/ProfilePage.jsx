@@ -5,6 +5,7 @@ import { useToast } from '../context/ToastContext';
 import { usersApi, authApi } from '../services/api';
 import { formatRole } from '../utils/helpers';
 import OtpInput from '../components/OtpInput';
+import { PageHeader } from '../components/UI';
 
 const CheckIcon = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -281,6 +282,7 @@ export default function ProfilePage() {
 
   return (
     <div>
+      <PageHeader title={t('nav.profile')} subtitle={t('ph.profile_sub')} />
       <div className="card" style={{ textAlign:'center',padding:32 }}>
         <div id="profile-avatar" className="avatar" style={{ width:64,height:64,fontSize:24,margin:'0 auto 12px',background:'linear-gradient(135deg,var(--primary),#0b2545)' }}>
           {user.avatar_initials || user.name?.[0] || '?'}

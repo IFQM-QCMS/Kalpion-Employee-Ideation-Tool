@@ -60,9 +60,10 @@ export async function rate(db, user, b) {
     throw badRequest('Invalid request - idea_id and rating (1-5) required.');
   }
 
-  const [irows] = await db.execute('SELECT submitter_id FROM ideas WHERE id = ?', [ideaId]);
+  const [irows] = await db.execute('SELECT submitter_id, status FROM ideas WHERE id = ?', [ideaId]);
   const idea = irows[0];
-  if (!idea) throw notFound('Idea not found.');
+  // A draft has not been submitted to anybody; it is not open for rating.
+  if (!idea || !VOTABLE_STATUSES.includes(idea.status)) throw notFound('Idea not available for voting.');
   if (num(idea.submitter_id) === num(user.id)) throw forbidden('You cannot vote on your own idea.');
 
   await db.execute(
@@ -81,9 +82,9 @@ export async function upDownVote(db, user, action, b) {
   const voteType = action === 'upvote' ? 'up' : 'down';
   if (!ideaId) throw badRequest('Invalid idea_id.');
 
-  const [irows] = await db.execute('SELECT submitter_id, ai_score FROM ideas WHERE id=?', [ideaId]);
+  const [irows] = await db.execute('SELECT submitter_id, ai_score, status FROM ideas WHERE id=?', [ideaId]);
   const idea = irows[0];
-  if (!idea) throw notFound('Idea not found.');
+  if (!idea || !VOTABLE_STATUSES.includes(idea.status)) throw notFound('Idea not available for voting.');
   if (num(idea.submitter_id) === num(user.id)) throw forbidden('You cannot vote on your own idea.');
 
   const [chk] = await db.execute('SELECT vote_type FROM idea_community_votes WHERE idea_id=? AND user_id=?', [ideaId, user.id]);
@@ -202,6 +203,14 @@ export async function stats(db, user, ideaId) {
 // board (ideas.php - community board listing)
 export async function board(db, user, sort) {
   const uid = num(user.id);
+  // The public board can be switched off by the organisation; the screens hid it, the API
+  // kept serving it.
+  const boardSetting = (await getOrgSettings(db)).public_board_enabled;
+  if (boardSetting !== undefined && boardSetting !== null && boardSetting !== ''
+      && !['1', 'true'].includes(String(boardSetting).toLowerCase())
+      && !PRIVILEGED_ANON.includes(user.role)) {
+    throw forbidden('The idea board is turned off for your organisation.');
+  }
   /*
    * The board's dropdown sends `newest`; only `recent` was listed here, so the sort fell
    * through to the vote order and an upvoted idea outranked a genuinely newer one while the
@@ -279,6 +288,13 @@ export async function board(db, user, sort) {
         idea.tangible_benefit = null;
         idea.intangible_benefit = null;
       }
+    }
+    // The name was masked above, but the ids that identify the author still went out.
+    if (idea.is_anonymous && !canSeeAnon && num(idea.submitter_id) !== uid) {
+      idea.submitter_id = null;
+      idea.co_suggester_1_id = null;
+      idea.co_suggester_2_id = null;
+      idea.co_suggesters = [];
     }
   }
   return { success: true, ideas };

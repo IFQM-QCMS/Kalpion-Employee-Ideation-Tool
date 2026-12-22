@@ -5,6 +5,9 @@ import { useToast } from '../context/ToastContext';
 import { platformApi } from '../services/api';
 import { formatRole } from '../utils/helpers';
 import OrgProfilePanel from '../components/OrgProfilePanel';
+import { StatTile } from '../components/UI';
+const toneOf = (c = '') => (/success|10b981/.test(c) ? 'success' : /warning|f59e0b/.test(c) ? 'warning'
+  : /danger/.test(c) ? 'danger' : /info|0891b2/.test(c) ? 'info' : 'primary');
 
 // Platform Organisation detail.
 const ROLE_COLORS = {
@@ -109,14 +112,14 @@ export default function PlatformTenantsPage() {
     <>
       <div style={{ display:'flex',alignItems:'flex-start',gap:10,marginBottom:20,justifyContent:'space-between',flexWrap:'wrap' }}>
         <div>
-          <h2 id="pt-tenant-name" style={{ fontSize:16,fontWeight:700,color:'var(--heading)',margin:0 }}>
+          <h1 id="pt-tenant-name" className="page-h1" style={{ display:'flex',alignItems:'center',flexWrap:'wrap',gap:4 }}>
             {tenantName}
             {tenant && (
               <span style={{ ...STATUS_STYLE[tenant.status], marginLeft:10,fontSize:11,padding:'2px 10px',borderRadius:20,fontWeight:700,textTransform:'uppercase' }}>
                 {tenant.status}
               </span>
             )}
-          </h2>
+          </h1>
           <div style={{ fontSize:12,color:'var(--subtle)',marginTop:4 }}>{t('pa.overview_sub')}</div>
         </div>
         <button className="btn btn-outline btn-sm" onClick={() => navigate('/platform')}>← {t('btn.back')}</button>
@@ -127,19 +130,14 @@ export default function PlatformTenantsPage() {
 
       {!loading && !error && data && (
         <>
-          <div className="kpi-grid">
+          <div className="stat-grid">
             {[
               [t('pa.kpi_users'), data.user_count, '#1a5299'],
               [t('pa.kpi_ideas'), totalIdeas, '#0891b2'],
               [t('pa.kpi_implemented'), implemented, '#10b981'],
               [t('pa.kpi_roles'), roles.length, '#f59e0b'],
-            ].map(([label, val, color]) => (
-              <div key={label} className="kpi-card" style={{ borderLeftColor:color }}>
-                <div className="kpi-body">
-                  <div className="kpi-val" style={{ color }}>{val}</div>
-                  <div className="kpi-label">{label}</div>
-                </div>
-              </div>
+            ].map(([label, val, color], i) => (
+              <StatTile key={label} label={label} value={val ?? 0} tone={toneOf(color)} icon={['users', 'bulb', 'star', 'building'][i]} />
             ))}
           </div>
 
