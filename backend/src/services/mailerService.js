@@ -423,12 +423,15 @@ export async function processEmailQueue(db) {
   for (const email of emails) {
     const id = Number(email.id);
 
-    // Claim the row before sending.
+    // Claim the row before sending - atomically: only the process whose UPDATE actually moved
+    // the row out of 'pending' sends it. With two app processes (or a scheduler tick overlapping
+    // a slow send) a plain "WHERE id = ?" let both claim it and the email went out twice.
     try {
-      await db.execute(
-        "UPDATE email_queue SET status = 'processing', attempts = attempts + 1 WHERE id = ?",
+      const [claim] = await db.execute(
+        "UPDATE email_queue SET status = 'processing', attempts = attempts + 1 WHERE id = ? AND status = 'pending'",
         [id]
       );
+      if (!claim?.affectedRows) continue;
     } catch (e) {
       logger.warn(`processEmailQueue: could not mark ${id} as processing (${e.code}) `
         + '- run migration 038; continuing without the claim marker');

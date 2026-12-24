@@ -1,5 +1,5 @@
 /** One-time-code login - MOM 29 Jul 2026 §4.1, §4.2. */
-import bcrypt from 'bcryptjs';
+import bcrypt from '../utils/bcrypt.js';
 import crypto from 'node:crypto';
 import config from '../config/index.js';
 import { masterDb } from '../database/master.js';

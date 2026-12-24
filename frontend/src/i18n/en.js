@@ -801,7 +801,7 @@ export default {
   'ps.db':'DB',
   'ps.uploads':'Uploads',
   // Support tickets
-  'section.help':'HELP',
+  'section.help':'Help',
   'nav.support':'Support',
   'nav.registrations':'Registrations',
   'nav.support_tickets':'Support Tickets',

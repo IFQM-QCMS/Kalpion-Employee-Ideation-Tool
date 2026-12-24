@@ -1094,6 +1094,9 @@ export async function submitOrDraft(db, user, action, b) {
     ideaId = editId;
   } else {
     let result;
+    // One code-then-insert at a time per organisation (see withCodeLock); the retry below stays
+    // for a second process, now with a jittered pause so racing processes stop colliding.
+    await withCodeLock(db, async () => {
     for (let attempt = 1; ; attempt++) {
       const code = await generateIdeaCode(db);
       try {
@@ -1120,8 +1123,10 @@ export async function submitOrDraft(db, user, action, b) {
       } catch (err) {
         const clash = err?.code === 'ER_DUP_ENTRY' && /idea_code/i.test(err.message || '');
         if (!clash || attempt >= 8) throw err;
+        await new Promise((r) => setTimeout(r, 5 + Math.floor(Math.random() * 40 * attempt)));
       }
     }
+    });
     ideaId = result.insertId;
   }
 
@@ -1259,8 +1264,54 @@ export async function isNamedCoSuggester(db, ideaId, userId) {
   return !!row;
 }
 
+/*
+ * Idea codes are "highest this year + 1". Concurrent submissions all read the same highest
+ * number, so under load most of them collided on the unique key; eight retries were not
+ * enough with ~10 people submitting at once, and the rest failed with a 500 (load test:
+ * 32 of 88 submissions lost at 300 active users). Serialising code generation + insert per
+ * organisation in this process removes the race; the insert is a few milliseconds.
+ */
+const codeLocks = new WeakMap(); // pool -> tail promise
+async function withCodeLock(db, fn) {
+  const prev = codeLocks.get(db) || Promise.resolve();
+  let release;
+  const mine = new Promise((r) => { release = r; });
+  codeLocks.set(db, prev.then(() => mine));
+  await prev;
+  try { return await fn(); } finally { release(); }
+}
+
+/*
+ * The lock holds one pooled connection for the whole decision while fn() borrows others from
+ * the same pool. With as many simultaneous decisions as the pool has connections, every
+ * connection was a lock-holder waiting for a second connection that could never come free,
+ * and the tenant hung until a restart (reproduced with 10 decisions on a pool of 10).
+ * So at most half the pool may be held by decision locks at once; the rest queue here, in
+ * memory, before taking a connection.
+ */
+const decisionSlots = new WeakMap(); // pool -> { active, waiters[] }
+const DECISION_SLOT_LIMIT = Math.max(1, Math.floor((Number(config.dbPoolSize) || 10) / 2));
+async function acquireDecisionSlot(db) {
+  let s = decisionSlots.get(db);
+  if (!s) { s = { active: 0, waiters: [] }; decisionSlots.set(db, s); }
+  if (s.active >= DECISION_SLOT_LIMIT) await new Promise((resolve) => s.waiters.push(resolve));
+  else s.active++;
+  return () => {
+    const next = s.waiters.shift();
+    if (next) next(); // hand the slot straight over; `active` is unchanged
+    else s.active--;
+  };
+}
+
 async function withIdeaDecisionLock(db, ideaId, fn) {
-  const conn = await db.getConnection();
+  const releaseSlot = await acquireDecisionSlot(db);
+  let conn;
+  try {
+    conn = await db.getConnection();
+  } catch (e) {
+    releaseSlot();
+    throw e;
+  }
   const lockName = `ifqm_idea_decision_${ideaId}`;
   let held = false;
   try {
@@ -1271,6 +1322,7 @@ async function withIdeaDecisionLock(db, ideaId, fn) {
   } finally {
     if (held) await conn.query('SELECT RELEASE_LOCK(?)', [lockName]).catch(() => {});
     conn.release();
+    releaseSlot();
   }
 }
 

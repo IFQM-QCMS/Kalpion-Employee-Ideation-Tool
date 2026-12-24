@@ -10,6 +10,13 @@ services:
     image: mariadb:10.11
     container_name: kalpion-db
     restart: unless-stopped
+    # The image defaults (151 connections, a 128 MB buffer pool) were sized for a laptop. The
+    # app keeps a pool per organisation, and the data of an organisation with tens of thousands
+    # of ideas does not fit in 128 MB, so every list read went to disk. Both are overridable
+    # from .env; size the buffer pool to roughly half the RAM the database may use.
+    command:
+      - --max-connections=${DB_MAX_CONNECTIONS:-400}
+      - --innodb-buffer-pool-size=${DB_BUFFER_POOL_SIZE:-512M}
     environment:
       # These are read ONLY when the data volume is empty - MariaDB ignores them
       # once it has initialised. So an existing deployment keeps working with

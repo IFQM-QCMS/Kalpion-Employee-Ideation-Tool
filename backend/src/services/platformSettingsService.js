@@ -2,7 +2,7 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import bcrypt from 'bcryptjs';
+import bcrypt from '../utils/bcrypt.js';
 import { masterDb } from '../database/master.js';
 import config from '../config/index.js';
 import { getTenantPool } from '../database/tenant.js';

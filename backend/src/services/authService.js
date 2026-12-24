@@ -1,5 +1,5 @@
 /** Authentication service - Node equivalent of PHP api/auth.php. */
-import bcrypt from 'bcryptjs';
+import bcrypt from '../utils/bcrypt.js';
 import crypto from 'node:crypto';
 import config from '../config/index.js';
 import { signToken } from '../utils/jwt.js';

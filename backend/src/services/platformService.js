@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import mysql from 'mysql2/promise';
-import bcrypt from 'bcryptjs';
+import bcrypt from '../utils/bcrypt.js';
 import config from '../config/index.js';
 import { masterDb } from '../database/master.js';
 import { getTenantPool } from '../database/tenant.js';

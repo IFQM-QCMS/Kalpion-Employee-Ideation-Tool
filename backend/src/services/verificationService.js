@@ -1,5 +1,5 @@
 /** One-time codes for proving somebody holds an address or a number. */
-import bcrypt from 'bcryptjs';
+import bcrypt from '../utils/bcrypt.js';
 import crypto from 'node:crypto';
 import config from '../config/index.js';
 import { masterDb } from '../database/master.js';

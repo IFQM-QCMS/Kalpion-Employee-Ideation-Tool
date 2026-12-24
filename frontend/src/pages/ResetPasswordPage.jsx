@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { KalpionLogo } from '../components/Brand';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { authApi } from '../services/api';
 import { useToast } from '../context/ToastContext';
@@ -147,7 +148,7 @@ export default function ResetPasswordPage() {
 
       <div className="reset-card">
         <Link to="/" className="brand" aria-label="Kalpion home">
-          <img src="/assets/kalpion-logo.png" alt="Kalpion" onError={e => { e.target.style.display = 'none'; }} />
+          <KalpionLogo size={44} />
         </Link>
 
         {success ? (

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { KalpionLogo } from '../components/Brand';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
@@ -607,13 +608,12 @@ export default function LoginPage() {
         }
       `}</style>
 
-      <canvas ref={canvasRef} className="particles" aria-hidden="true" />
-      <div className="glow glow-a" aria-hidden="true" />
-      <div className="glow glow-b" aria-hidden="true" />
+      {/* Minimal: a calm, flat page. The particle field and colour washes were retired; the
+          hook above finds no canvas and does nothing. */}
 
       <div className="auth-col">
         <Link to="/" className="brand" aria-label="Kalpion home">
-          <img src="/assets/kalpion-logo.png" alt="Kalpion" onError={e => { e.target.style.display='none'; }} />
+          <KalpionLogo size={44} />
         </Link>
 
         <div>

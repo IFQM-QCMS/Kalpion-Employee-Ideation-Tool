@@ -43,12 +43,12 @@
    * scored higher and made every link and active tab noticeably heavier than
    * the layout expects.
    */
-  --primary:#1a5299;
-  --primary-hover:#15487f;
-  --primary-active:#123c6b;
-  --primary-light:#e9f0f9;          /* tinted fill  */
-  --primary-dim:rgba(26,82,153,.10);/* focus ring   */
-  --primary-glow:rgba(26,82,153,.18);
+  --primary:#0b6b47;
+  --primary-hover:#095a3c;
+  --primary-active:#074a31;
+  --primary-light:#ebf5ef;          /* tinted fill  */
+  --primary-dim:rgba(11,107,71,.14);/* focus ring   */
+  --primary-glow:rgba(11,107,71,.18);
   --on-primary:#ffffff;
 
   /*
@@ -58,11 +58,11 @@
    * top-three rank, a "recognised" badge. It never carries white text, only
    * --on-accent, for the contrast reason set out above.
    */
-  --accent:#c9a961;
-  --accent-strong:#b08f45;
-  --accent-light:rgba(201,169,97,.16);
-  --accent-dim:rgba(201,169,97,.34);
-  --on-accent:#0b2545;
+  --accent:#ee8a0b;
+  --accent-strong:#b35c00;
+  --accent-light:rgba(238,138,11,.12);
+  --accent-dim:rgba(238,138,11,.30);
+  --on-accent:#1e1300;
 
   /* Semantic. Muted enough to sit beside each other without shouting.
      The base tone is for TEXT/ICONS on a tinted background, so it flips light
@@ -81,36 +81,36 @@
   --warning-solid:#d97706;
 
   /* Surfaces. Canvas is a whisper of grey; cards are pure white. */
-  --bg:#f6f7f9;
+  --bg:#f9faf9;
   --surface:#ffffff;
-  --surface-2:#f2f3f5;
-  --surface-3:#eaecef;
-  --panel-bg:#f8f9fb;
-  --chip-bg:#f2f3f5;
-  --tag-bg:#e9f0f9;
+  --surface-2:#f4f5f4;
+  --surface-3:#ebedeb;
+  --panel-bg:#f9faf9;
+  --chip-bg:#f4f5f4;
+  --tag-bg:#ebf5ef;
   --input-bg:#ffffff;
 
   /* Borders. Hairlines, not rules. */
-  --border:#e5e7eb;
-  --border-strong:#d3d7de;
-  --input-border:#d8dbe1;
-  --separator:#e5e7eb;
+  --border:#e8eae8;
+  --border-strong:#d5d9d6;
+  --input-border:#d9dcd9;
+  --separator:#e8eae8;
 
   /* Text. A real hierarchy: heading > text > subtext > muted > subtle. */
-  --heading:#0c0e14;
-  --text:#1a1d24;
-  --subtext:#3d4350;
-  --text-muted:#5b6270;
-  --subtle:#6b7280;
-  --label:#6b7280;
+  --heading:#0f1311;
+  --text:#1b1f1d;
+  --subtext:#3e4441;
+  --text-muted:#5c6360;
+  --subtle:#6b726f;
+  --label:#6b726f;
 
   /* Chrome */
-  --topbar-bg:rgba(255,255,255,.80);
-  --topbar-border:#e5e7eb;
-  --table-header:#fafbfc;
-  --table-row-hover:#f8f9fb;
-  --bar-track:#eceef1;
-  --progress-bg:#eceef1;
+  --topbar-bg:rgba(255,255,255,.92);
+  --topbar-border:#e8eae8;
+  --table-header:#fafbfa;
+  --table-row-hover:#f7f8f7;
+  --bar-track:#eceeec;
+  --progress-bg:#eceeec;
 
   /* Sidebar — the one deliberately dark surface. */
   /*
@@ -120,15 +120,16 @@
    * the one thing on screen in every session, so it is what the app reads as.
    * #0d0f14 read as "a dark admin tool"; this reads as IFQM.
    */
-  --sidebar-bg:#0b2545;
-  --sidebar-border:rgba(255,255,255,.08);
-  --sidebar-text:rgba(255,255,255,.66);
+  --sidebar-bg:#ffffff;
+  --sidebar-border:#e8eae8;
+  --sidebar-text:#4b524f;
+  --sidebar-text-hover:#0f1311;
   /* The active item is marked in gold — the one place the corporate site's
      accent belongs here, because it marks rather than acts. */
-  --sidebar-active-bg:rgba(201,169,97,.18);
-  --sidebar-active-text:#ffffff;
-  --sidebar-hover-bg:rgba(255,255,255,.05);
-  --sidebar-section-text:rgba(255,255,255,.34);
+  --sidebar-active-bg:#edf5f0;
+  --sidebar-active-text:#0f1311;
+  --sidebar-hover-bg:#f3f5f4;
+  --sidebar-section-text:#8b928f;
 
   /* Elevation. Two stacked layers, low alpha, tinted to the ink colour —
      that's what makes a shadow read as light rather than as dirt. */
@@ -140,7 +141,7 @@
   --shadow-xl:0 16px 32px -8px rgba(12,14,20,.10), 0 32px 56px -16px rgba(12,14,20,.14);
 
   /* Radii */
-  --r-sm:6px; --r:8px; --r-md:10px; --r-lg:12px; --r-xl:16px; --r-2xl:20px; --r-full:9999px;
+  --r-sm:6px; --r:8px; --r-md:8px; --r-lg:10px; --r-xl:16px; --r-2xl:20px; --r-full:9999px;
 
   /* Motion */
   --ease:cubic-bezier(.2,0,0,1);
@@ -152,39 +153,39 @@
 [data-theme=dark] {
   /* The same navy, lifted until it reads off a near-black canvas: #7fb0e8 is
      8.52:1 there, where #1a5299 would be 1.8:1 and effectively invisible. */
-  --primary:#7fb0e8;
-  --primary-hover:#a3c8f0;
-  --primary-active:#c2dbf6;
-  --primary-light:rgba(127,176,232,.14);
-  --primary-dim:rgba(127,176,232,.18);
-  --primary-glow:rgba(127,176,232,.22);
-  --on-primary:#0c0e14;
+  --primary:#4cc38a;
+  --primary-hover:#6fd3a2;
+  --primary-active:#93e0ba;
+  --primary-light:rgba(76,195,138,.14);
+  --primary-dim:rgba(76,195,138,.18);
+  --primary-glow:rgba(76,195,138,.22);
+  --on-primary:#04140c;
 
   /* Gold lifts too — #c9a961 is only 3.9:1 on this canvas. */
-  --accent:#d8bd7e;
-  --accent-strong:#c9a961;
-  --accent-light:rgba(216,189,126,.16);
-  --accent-dim:rgba(216,189,126,.34);
-  --on-accent:#0c0e14;
+  --accent:#f5a23a;
+  --accent-strong:#ee8a0b;
+  --accent-light:rgba(245,162,58,.14);
+  --accent-dim:rgba(245,162,58,.30);
+  --on-accent:#1e1300;
 
   --success:#4ade80; --success-light:rgba(74,222,128,.14); --success-dim:rgba(74,222,128,.18);
   --danger:#f87171;  --danger-light:rgba(248,113,113,.14); --danger-dim:rgba(248,113,113,.18);
   --warning:#fbbf24; --warning-light:rgba(251,191,36,.14); --warning-dim:rgba(251,191,36,.18);
   --info:#60a5fa;    --info-light:rgba(96,165,250,.14);    --info-dim:rgba(96,165,250,.18);
 
-  --bg:#0a0c10;
-  --surface:#13161c;
-  --surface-2:#191d25;
-  --surface-3:#20252e;
-  --panel-bg:#191d25;
-  --chip-bg:#191d25;
-  --tag-bg:rgba(129,140,248,.12);
-  --input-bg:#13161c;
+  --bg:#0b0d0c;
+  --surface:#121514;
+  --surface-2:#181c1a;
+  --surface-3:#1f2421;
+  --panel-bg:#181c1a;
+  --chip-bg:#181c1a;
+  --tag-bg:rgba(76,195,138,.12);
+  --input-bg:#121514;
 
-  --border:#242932;
-  --border-strong:#333944;
-  --input-border:#2c323c;
-  --separator:#242932;
+  --border:#252a27;
+  --border-strong:#343a37;
+  --input-border:#2d332f;
+  --separator:#252a27;
 
   --heading:#f3f5f7;
   --text:#dfe3e8;
@@ -193,15 +194,21 @@
   --subtle:#767e8c;
   --label:#8b93a1;
 
-  --topbar-bg:rgba(10,12,16,.80);
-  --topbar-border:#242932;
-  --table-header:#161a21;
-  --table-row-hover:#191d25;
-  --bar-track:#242932;
-  --progress-bg:#242932;
+  --topbar-bg:rgba(11,13,12,.9);
+  --topbar-border:#252a27;
+  --table-header:#141816;
+  --table-row-hover:#181c1a;
+  --bar-track:#252a27;
+  --progress-bg:#252a27;
 
-  --sidebar-bg:#081c37;   /* the same navy, a shade deeper for dark mode */
-  --sidebar-border:rgba(255,255,255,.06);
+  --sidebar-bg:#0e1110;
+  --sidebar-text:rgba(255,255,255,.62);
+  --sidebar-text-hover:#ffffff;
+  --sidebar-active-bg:rgba(76,195,138,.12);
+  --sidebar-active-text:#ffffff;
+  --sidebar-hover-bg:rgba(255,255,255,.05);
+  --sidebar-section-text:rgba(255,255,255,.38);
+  --sidebar-border:#222725;
 
   /* Shadows in the dark need to be near-black and deeper, or they vanish. */
   --shadow-xs:0 1px 2px rgba(0,0,0,.32);
@@ -257,7 +264,7 @@ h1,h2,h3,h4{color:var(--heading);font-weight:650;letter-spacing:-.02em;line-heig
 
 /* ── SIDEBAR ────────────────────────────────────────────────────────────── */
 #sidebar{
-  width:248px;background:var(--sidebar-bg);color:#fff;
+  width:244px;background:var(--sidebar-bg);color:var(--sidebar-text);
   display:flex;flex-direction:column;flex-shrink:0;
   transition:width var(--t-slow) var(--ease);
   border-right:1px solid var(--sidebar-border);
@@ -282,7 +289,7 @@ h1,h2,h3,h4{color:var(--heading);font-weight:650;letter-spacing:-.02em;line-heig
   background:transparent;cursor:pointer;
 }
 .sidebar-logo span{
-  font-size:14.5px;font-weight:650;color:#fff;letter-spacing:-.02em;
+  font-size:14px;font-weight:650;color:var(--sidebar-active-text);letter-spacing:-.02em;
   transition:opacity var(--t) var(--ease);
 }
 .sidebar-logo .logo-icon{
@@ -316,7 +323,7 @@ h1,h2,h3,h4{color:var(--heading);font-weight:650;letter-spacing:-.02em;line-heig
   position:relative;
   transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease);
 }
-.nav-item:hover{background:var(--sidebar-hover-bg);color:rgba(255,255,255,.92)}
+.nav-item:hover{background:var(--sidebar-hover-bg);color:var(--sidebar-text-hover)}
 .nav-item.active{background:var(--sidebar-active-bg);color:var(--sidebar-active-text)}
 /* The active marker: a 3px rail, not a heavy filled block. */
 .nav-item.active::before{
@@ -329,7 +336,7 @@ h1,h2,h3,h4{color:var(--heading);font-weight:650;letter-spacing:-.02em;line-heig
   background:transparent;
   transition:background var(--t-fast) var(--ease);
 }
-.nav-item.active .icon{background:rgba(255,255,255,.07)}
+.nav-item.active .icon{background:transparent;color:var(--primary)}
 .nav-item .icon svg{
   width:16px;height:16px;fill:none;stroke:currentColor;
   stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;
@@ -441,7 +448,7 @@ h1,h2,h3,h4{color:var(--heading);font-weight:650;letter-spacing:-.02em;line-heig
 .avatar{
   width:30px;height:30px;border-radius:var(--r-full);flex-shrink:0;
   display:flex;align-items:center;justify-content:center;
-  background:linear-gradient(135deg,var(--primary),#0b2545);
+  background:var(--primary);
   color:#fff;font-weight:650;font-size:11.5px;letter-spacing:-.01em;
 }
 .role-badge{
@@ -1792,79 +1799,107 @@ tr[data-status="Draft"]        > td:first-child{border-left-color:var(--border-s
   --viz-ink:#efefef; --viz-ink-2:#9ca3af;
 }
 
-/* ── CANVAS & SURFACES ────────────────────────────────────────────────────── */
+/* ── MINIMAL SAAS LAYER ───────────────────────────────────────────────────────
+   Flat white surfaces on a near-white canvas, hairline borders, almost no shadow,
+   one accent (Kalpion green) for things you can act on, orange only for things
+   that mark (points, top ranks). Hierarchy comes from type and spacing, not from
+   colour washes, rails or gradients. */
 :root{
-  --r-card:14px;
-  --card-shadow:0 1px 2px rgba(12,14,20,.04), 0 2px 8px -2px rgba(12,14,20,.06);
-  --card-shadow-hover:0 2px 4px rgba(12,14,20,.05), 0 12px 24px -8px rgba(12,14,20,.12);
-  --canvas-glow:radial-gradient(1200px 420px at 20% -120px, rgba(26,82,153,.07), transparent 70%),
-                radial-gradient(900px 360px at 100% -80px, rgba(201,169,97,.08), transparent 70%);
+  --r-card:12px;
+  --card-shadow:0 1px 2px rgba(16,24,20,.04);
+  --card-shadow-hover:0 1px 2px rgba(16,24,20,.05), 0 8px 20px -8px rgba(16,24,20,.12);
+  --canvas-glow:none;
 }
 [data-theme=dark]{
-  --card-shadow:0 1px 2px rgba(0,0,0,.4), 0 2px 10px -2px rgba(0,0,0,.35);
-  --card-shadow-hover:0 2px 4px rgba(0,0,0,.45), 0 14px 28px -8px rgba(0,0,0,.55);
-  --canvas-glow:radial-gradient(1200px 420px at 20% -120px, rgba(127,176,232,.08), transparent 70%),
-                radial-gradient(900px 360px at 100% -80px, rgba(216,189,126,.06), transparent 70%);
+  --card-shadow:none;
+  --card-shadow-hover:0 8px 22px -8px rgba(0,0,0,.6);
+  --canvas-glow:none;
 }
-#content{background:var(--canvas-glow), var(--bg);background-repeat:no-repeat;background-attachment:local}
-.card{border-radius:var(--r-card);box-shadow:var(--card-shadow)}
-.card-title{color:var(--heading);font-size:12px}
+#content{background:var(--bg);padding:24px 32px 56px}
+.content-inner{max-width:1320px;margin:0 auto}
+.card{border-radius:var(--r-card);box-shadow:var(--card-shadow);padding:20px}
+.card-title{
+  color:var(--heading);font-size:14px;font-weight:600;text-transform:none;letter-spacing:-.01em;
+  border-bottom:none;padding-bottom:0;margin-bottom:14px;
+}
 
 /* ── SIDEBAR ──────────────────────────────────────────────────────────────── */
-#sidebar{background:linear-gradient(180deg,#0d2b50 0%,var(--sidebar-bg) 46%,#081d38 100%)}
-[data-theme=dark] #sidebar{background:linear-gradient(180deg,#0a2343 0%,var(--sidebar-bg) 50%,#06162b 100%)}
-.sidebar-user{background:rgba(4,14,30,.55);backdrop-filter:blur(6px)}
-.nav-item.active{background:linear-gradient(90deg,rgba(201,169,97,.22),rgba(201,169,97,.06));color:#fff}
-/* The rail was --primary (navy) on a navy sidebar - invisible. Gold marks it. */
-.nav-item.active::before{background:var(--accent);height:22px;box-shadow:0 0 10px rgba(201,169,97,.55)}
-.nav-item.active .icon{background:rgba(201,169,97,.18);color:#f3dfae}
-.nav-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.nav-section{color:rgba(255,255,255,.42)}
-.points-badge{background:linear-gradient(90deg,rgba(251,191,36,.22),rgba(251,191,36,.10))}
+.sidebar-logo{padding:14px 16px;min-height:60px;gap:10px;border-bottom:none}
+.sidebar-org-mark{
+  width:30px;height:30px;border-radius:8px;flex:none;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+  background:#fff;border:1px solid var(--border);
+}
+.sidebar-org-mark img{max-width:100%;max-height:100%;object-fit:contain;padding:2px}
+.sidebar-org-mark.is-kalpion{background:var(--surface);color:var(--heading)}
+#sidebar.collapsed .sidebar-logo{padding:14px 8px}
+.nav-section{
+  padding:18px 0 5px 22px;font-size:11.5px;font-weight:550;
+  text-transform:none;letter-spacing:0;color:var(--sidebar-section-text);
+}
+.nav-item{padding:6px 10px;margin:1px 10px;border-radius:7px;gap:10px;border:none}
+.nav-item .icon{width:20px;height:20px;border-radius:0}
+.nav-item .icon svg{width:16px;height:16px;stroke-width:1.8}
+.nav-item span.label{font-size:13.5px;font-weight:500}
+.nav-item.active{background:var(--sidebar-active-bg);color:var(--sidebar-active-text)}
+.nav-item.active span.label{font-weight:600}
+.nav-item.active::before{display:none}
+.nav-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+#sidebar.collapsed .nav-item{margin:1px 12px;padding:8px}
+#sidebar.collapsed .nav-item:hover::after{background:var(--heading);color:var(--surface);border:none}
+.sidebar-user{padding:12px 16px;background:var(--sidebar-bg)}
+.sidebar-user-info span{color:var(--sidebar-text)}
+.sidebar-user-info span:first-child{color:var(--sidebar-active-text)}
+.points-badge{background:var(--accent-light);color:var(--accent-strong);border-color:transparent;margin-top:3px}
+[data-theme=dark] .points-badge{color:var(--accent)}
 
 /* ── TOPBAR ───────────────────────────────────────────────────────────────── */
+#topbar{height:56px;padding:0 20px}
+.page-title{font-size:14px;font-weight:600}
+.notif-bell,.dm-toggle,.lang-toggle,.user-chip,.topbar-menu-btn{border-color:transparent;background:transparent;box-shadow:none}
+.notif-bell{width:34px;height:34px}
+.notif-bell:hover,.dm-toggle:hover,.lang-toggle:hover,.user-chip:hover{background:var(--surface-2);border-color:transparent}
+.user-chip{padding:3px 10px 3px 3px;font-size:13px;font-weight:550;color:var(--heading)}
+.avatar{width:28px;height:28px;font-size:11px}
+.role-badge{background:transparent;border:none;padding:0;color:var(--subtle);font-weight:500}
 .lang-opt{width:100%;border:none;background:none;font-family:inherit;text-align:left}
 .lang-opt:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 
 /* ── PAGE HEADER ──────────────────────────────────────────────────────────── */
 .page-head{
   display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;
-  margin:2px 0 22px;
+  margin:0 0 20px;
 }
 .page-head-text{min-width:0;flex:1 1 320px}
-.page-eyebrow{
-  font-size:11.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;
-  color:var(--accent-strong);margin-bottom:6px;
-}
-[data-theme=dark] .page-eyebrow{color:var(--accent)}
-.page-h1{
-  font-size:26px;font-weight:750;letter-spacing:-.025em;line-height:1.2;color:var(--heading);margin:0;
-}
-.page-sub{font-size:13.5px;color:var(--text-muted);margin:6px 0 0;max-width:72ch;line-height:1.55}
+.page-eyebrow{font-size:12.5px;font-weight:500;letter-spacing:0;text-transform:none;color:var(--subtle);margin-bottom:4px}
+.page-h1{font-size:24px;font-weight:650;letter-spacing:-.022em;line-height:1.2;color:var(--heading);margin:0}
+.page-sub{font-size:13.5px;color:var(--text-muted);margin:4px 0 0;max-width:72ch;line-height:1.55}
 .page-head-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.page-nav-btn{border-color:transparent;background:transparent}
+.page-nav-btn:hover:not(:disabled){background:var(--surface-2);border-color:transparent}
 
 /* ── BUTTONS ──────────────────────────────────────────────────────────────── */
-.btn{border-radius:10px;font-weight:600}
-.btn-sm{border-radius:8px}
-.btn-primary{
-  background:linear-gradient(180deg,#225fae 0%,var(--primary) 100%);
-  box-shadow:0 1px 0 rgba(255,255,255,.18) inset, 0 1px 2px rgba(12,14,20,.12), 0 4px 10px -4px rgba(26,82,153,.45);
-}
-.btn-primary:hover{background:linear-gradient(180deg,#1d559c 0%,var(--primary-hover) 100%)}
-[data-theme=dark] .btn-primary{background:var(--primary);box-shadow:var(--shadow-xs)}
-[data-theme=dark] .btn-primary:hover{background:var(--primary-hover)}
-.btn-success{background:linear-gradient(180deg,#1fb257 0%,var(--success-solid) 100%);
-  box-shadow:0 1px 0 rgba(255,255,255,.18) inset, 0 4px 10px -4px rgba(22,163,74,.5)}
+.btn{border-radius:8px;font-weight:550}
+.btn-sm{border-radius:7px}
+.btn-primary,.btn-success,.btn-danger,.btn-warning,.btn-outline{box-shadow:none}
+.btn-primary{background:var(--primary)}
+.btn-primary:hover{background:var(--primary-hover)}
+.btn-outline{border-color:var(--border-strong)}
+.btn-outline:hover{background:var(--surface-2)}
+
+/* ── FORMS ────────────────────────────────────────────────────────────────── */
+.form-control{border-radius:8px}
+.form-control:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-dim)}
 
 /* ── BADGES ───────────────────────────────────────────────────────────────── */
 /* A status dot ahead of the word: the hue is recognised before the word is read,
    and the word is always there, so colour never carries the meaning alone. */
 .badge-submitted,.badge-review,.badge-approved,.badge-rejected,.badge-implemented,.badge-draft{
-  gap:6px;padding:3px 10px 3px 8px;font-weight:650;border-color:transparent;
+  gap:6px;padding:2px 9px 2px 7px;font-weight:600;border-color:transparent;
 }
 .badge-submitted::before,.badge-review::before,.badge-approved::before,
 .badge-rejected::before,.badge-implemented::before,.badge-draft::before{
-  content:'';width:7px;height:7px;border-radius:50%;flex:none;background:currentColor;
+  content:'';width:6px;height:6px;border-radius:50%;flex:none;background:currentColor;
 }
 .badge-submitted::before{background:var(--st-submitted)}
 .badge-review::before{background:var(--st-review)}
@@ -1872,66 +1907,61 @@ tr[data-status="Draft"]        > td:first-child{border-left-color:var(--border-s
 .badge-implemented::before{background:var(--st-implemented)}
 .badge-rejected::before{background:var(--st-rejected)}
 .badge-draft::before{background:var(--st-draft)}
+.badge-implemented{background:color-mix(in srgb,var(--st-implemented) 12%,transparent);color:var(--st-implemented)}
 
 /* ── TABLES ───────────────────────────────────────────────────────────────── */
-th{background:linear-gradient(180deg,var(--table-header),var(--surface-2));color:var(--text-muted);letter-spacing:.06em}
-tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--surface-2) 45%,transparent)}
-tbody tr:hover td{background:var(--primary-light)}
+th{background:var(--table-header);color:var(--subtle);font-size:12px;font-weight:550;text-transform:none;letter-spacing:0}
+tbody tr:hover td{background:var(--table-row-hover)}
 
 /* ── TABS ─────────────────────────────────────────────────────────────────── */
-.tab{border-radius:8px 8px 0 0}
-.tab:hover{background:var(--surface-2)}
-.tab.active{background:linear-gradient(180deg,transparent,var(--primary-light))}
+.tab{border-radius:0}
+.tab.active{color:var(--heading);border-bottom-color:var(--heading)}
+[data-theme=dark] .tab.active{color:var(--heading);border-bottom-color:var(--primary)}
 
 /* ── IDEA CARDS ───────────────────────────────────────────────────────────── */
-.idea-card{border-radius:var(--r-card);box-shadow:var(--card-shadow);transition:border-color var(--t) var(--ease),box-shadow var(--t) var(--ease),transform var(--t) var(--ease)}
-.idea-card.is-clickable:hover{box-shadow:var(--card-shadow-hover);transform:translateY(-1px)}
+.idea-card{border-radius:var(--r-card);box-shadow:var(--card-shadow);background:var(--surface);transition:border-color var(--t) var(--ease),box-shadow var(--t) var(--ease)}
+.idea-card.is-clickable:hover{box-shadow:var(--card-shadow-hover);border-color:var(--border-strong)}
+.idea-card-meta-label{text-transform:none;letter-spacing:0;font-size:11.5px;font-weight:500}
 
 /* ── LEGACY KPI CARDS (pages not yet on <StatTile>) ───────────────────────── */
 .kpi-card{border-radius:var(--r-card);box-shadow:var(--card-shadow)}
-.kpi-grid > .kpi-card:nth-child(5n+1){--kpi-accent:var(--series-1)}
-.kpi-grid > .kpi-card:nth-child(5n+2){--kpi-accent:var(--series-3)}
-.kpi-grid > .kpi-card:nth-child(5n+3){--kpi-accent:var(--series-4)}
-.kpi-grid > .kpi-card:nth-child(5n+4){--kpi-accent:var(--series-7)}
-.kpi-grid > .kpi-card:nth-child(5n+5){--kpi-accent:var(--series-2)}
+.kpi-card::before{display:none}
+.kpi-card:hover{box-shadow:var(--card-shadow);transform:none;border-color:var(--border)}
+.kpi-val{font-weight:650}
 
 /* ── STAT TILES ───────────────────────────────────────────────────────────── */
-.stat-grid{display:grid;gap:14px;margin-bottom:20px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+.stat-grid{display:grid;gap:12px;margin-bottom:20px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 .stat-tile{
   --tone:var(--primary);--tone-bg:var(--primary-light);
   position:relative;overflow:hidden;text-align:left;font:inherit;color:inherit;
   display:flex;flex-direction:column;gap:2px;
-  padding:16px 18px 15px;border-radius:var(--r-card);
+  padding:16px 18px;border-radius:var(--r-card);
   background:var(--surface);border:1px solid var(--border);box-shadow:var(--card-shadow);
-  transition:box-shadow var(--t) var(--ease),transform var(--t) var(--ease),border-color var(--t) var(--ease);
-}
-/* A soft wash of the tile's hue in the corner, and a rail along the top. */
-.stat-tile::before{content:'';position:absolute;inset:0 0 auto 0;height:3px;background:var(--tone)}
-.stat-tile::after{
-  content:'';position:absolute;right:-40px;top:-40px;width:140px;height:140px;border-radius:50%;
-  background:radial-gradient(circle,var(--tone-bg) 0%,transparent 70%);pointer-events:none;
+  transition:box-shadow var(--t) var(--ease),border-color var(--t) var(--ease);
 }
 .stat-tile.is-clickable{cursor:pointer}
-.stat-tile.is-clickable:hover{box-shadow:var(--card-shadow-hover);transform:translateY(-1px);border-color:var(--border-strong)}
-.stat-tile-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;position:relative;z-index:1}
+.stat-tile.is-clickable:hover{box-shadow:var(--card-shadow-hover);border-color:var(--border-strong)}
+.stat-tile-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
 .stat-tile-icon{
-  width:38px;height:38px;border-radius:11px;display:inline-flex;align-items:center;justify-content:center;
+  width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;
   background:var(--tone-bg);color:var(--tone);
 }
-.stat-tile-icon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.stat-tile-value{
-  font-size:28px;font-weight:750;letter-spacing:-.03em;line-height:1.1;color:var(--heading);
-  font-variant-numeric:normal;position:relative;z-index:1;
-}
-.stat-tile-suffix{font-size:15px;font-weight:650;color:var(--text-muted);margin-left:2px;letter-spacing:0}
-.stat-tile-label{font-size:12.5px;font-weight:600;color:var(--subtext);position:relative;z-index:1}
-.stat-tile-hint{font-size:11.5px;color:var(--subtle);margin-top:4px;line-height:1.4;position:relative;z-index:1}
+.stat-tile-icon svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.stat-tile-value{font-size:26px;font-weight:650;letter-spacing:-.03em;line-height:1.1;color:var(--heading);font-variant-numeric:tabular-nums}
+.stat-tile-suffix{font-size:14px;font-weight:600;color:var(--text-muted);margin-left:2px;letter-spacing:0}
+.stat-tile-label{font-size:13px;font-weight:550;color:var(--subtext);margin-top:2px}
+.stat-tile-hint{font-size:12px;color:var(--subtle);margin-top:2px;line-height:1.4}
 .stat-tile.tone-success{--tone:var(--success);--tone-bg:var(--success-light)}
 .stat-tile.tone-warning{--tone:var(--warning);--tone-bg:var(--warning-light)}
 .stat-tile.tone-danger{--tone:var(--danger);--tone-bg:var(--danger-light)}
 .stat-tile.tone-info{--tone:var(--info);--tone-bg:var(--info-light)}
 .stat-tile.tone-accent{--tone:var(--accent-strong);--tone-bg:var(--accent-light)}
 [data-theme=dark] .stat-tile.tone-accent{--tone:var(--accent)}
+
+/* ── BRAND LOCKUP ─────────────────────────────────────────────────────────── */
+.kalpion-logo{display:inline-flex;align-items:center;gap:calc(var(--klogo) * .26);color:#063a27;text-decoration:none}
+.kalpion-word{font-family:'Sora','Inter',sans-serif;font-weight:700;font-size:calc(var(--klogo) * .8);letter-spacing:-.035em;line-height:1}
+[data-theme=dark] .kalpion-logo{color:#e8f3ec}
 
 /* ── CHART CARDS ──────────────────────────────────────────────────────────── */
 .viz-grid{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
@@ -2023,7 +2053,7 @@ button.viz-bar-row{cursor:pointer}
 .empty-block{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:36px 16px}
 .empty-block-icon{
   width:52px;height:52px;border-radius:16px;display:flex;align-items:center;justify-content:center;margin-bottom:6px;
-  background:linear-gradient(135deg,var(--primary-light),var(--accent-light));color:var(--primary);
+  background:var(--surface-2);color:var(--text-muted);border:1px solid var(--border);
 }
 .empty-block-icon svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .empty-block-title{font-size:14px;font-weight:650;color:var(--heading)}
@@ -2035,7 +2065,7 @@ button.viz-bar-row{cursor:pointer}
 
 /* ── WIZARD ───────────────────────────────────────────────────────────────── */
 .wizard-steps{list-style:none;padding:0;margin:0 0 20px}
-.wizard-steps::before{background:linear-gradient(90deg,var(--success),var(--border))}
+.wizard-steps::before{background:var(--border)}
 .w-step-btn{
   display:flex;flex-direction:column;align-items:center;gap:0;width:100%;
   border:none;background:none;font:inherit;color:inherit;cursor:pointer;padding:0 0 2px;border-radius:10px;
@@ -2047,9 +2077,9 @@ button.viz-bar-row{cursor:pointer}
 .wz-card{padding:0;overflow:hidden}
 .wz-card-head{
   padding:18px 24px 14px;border-bottom:1px solid var(--border);
-  background:linear-gradient(180deg,var(--primary-light),transparent);
+  background:transparent;
 }
-.wz-step-count{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--primary)}
+.wz-step-count{font-size:12px;font-weight:550;color:var(--subtle)}
 .wz-step-title{font-size:18px;font-weight:700;margin:2px 0 0;color:var(--heading)}
 .wz-card > .alert{margin:16px 24px 0}
 .wz-pane{padding:20px 24px 4px;animation:fadeInUp .22s var(--ease)}
@@ -2069,13 +2099,13 @@ button.viz-bar-row{cursor:pointer}
 .wz-file-tag-new{background:var(--info-light);color:var(--info)}
 .wz-review-section{border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:12px;background:var(--surface)}
 .wz-review-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
-.wz-review-head h3{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--primary);margin:0}
+.wz-review-head h3{font-size:13.5px;font-weight:600;color:var(--heading);margin:0}
 .wz-review-row{display:grid;grid-template-columns:minmax(120px,190px) 1fr;gap:12px;padding:7px 0;border-top:1px dashed var(--border)}
 .wz-review-row:first-of-type{border-top:none}
 .wz-review-label{font-size:12px;font-weight:600;color:var(--subtle)}
 .wz-review-value{font-size:13.5px;color:var(--text);overflow-wrap:anywhere}
 .impact-chip{font-family:inherit}
-.impact-chip.selected{box-shadow:0 2px 8px -3px rgba(26,82,153,.6)}
+.impact-chip.selected{box-shadow:none}
 .input-affix{display:flex;align-items:stretch}
 .input-affix-label{
   display:inline-flex;align-items:center;padding:0 12px;font-weight:650;color:var(--heading);
@@ -2084,7 +2114,7 @@ button.viz-bar-row{cursor:pointer}
 .input-affix .form-control{border-radius:0 10px 10px 0}
 
 /* ── LEGAL PAGES ──────────────────────────────────────────────────────────── */
-.legal-page{min-height:100vh;background:var(--canvas-glow), var(--bg);padding:48px 20px 72px}
+.legal-page{min-height:100vh;background:var(--bg);padding:48px 20px 72px}
 .legal-wrap{max-width:760px;margin:0 auto;background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:40px 44px;box-shadow:var(--card-shadow)}
 .legal-wrap h1{font-size:30px;font-weight:750;margin:14px 0 4px}
 .legal-wrap h2{font-size:17px;font-weight:700;margin:26px 0 8px}
@@ -2124,3 +2154,7 @@ button.viz-bar-row{cursor:pointer}
 .card:has(> table) > :not(table):first-child{padding:16px 20px 0;margin-bottom:12px!important}
 .card:has(> table) > :not(table):first-child .card-title,.card:has(> table) > .card-title:first-child{border-bottom:none;padding-bottom:0}
 @media (max-width:768px){.card:has(> table) > :not(table):first-child{padding:14px 14px 0}}
+
+/* Chart captions in sentence case, like every other label in the minimal layer. */
+.viz-figure-lbl,.viz-donut-lbl{text-transform:none;letter-spacing:0}
+.viz-figure-lbl{font-size:11.5px}
