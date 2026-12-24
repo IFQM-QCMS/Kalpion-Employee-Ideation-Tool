@@ -1,0 +1,117 @@
+# Test, then deploy, the `staging` branch to kalpion-staging.ifqm.org.in.
+#
+# The release path is: feature work -> push to `staging` -> this runs the full CI suite and
+# deploys to staging -> check it there -> merge `staging` into `main` -> deploy.yml ships it
+# to production. Nothing in this file touches production: it works only in
+# /opt/kalpion-staging and only on the kalpion-stg-* containers (docker-compose.staging.yml).
+#
+# Triggered by push rather than workflow_run (as deploy.yml is) because workflow_run only
+# fires for workflow files on the default branch; this way the staging pipeline can change
+# on the staging branch without first going to main.
+
+name: Deploy to Staging
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create deployment package
+        run: |
+          tar \
+            --exclude='.git' \
+            --exclude='backend/.env' \
+            --exclude='backend/uploads' \
+            --exclude='backend/backups' \
+            --exclude='node_modules' \
+            -czf /tmp/kalpion-staging-deploy.tar.gz .
+          mv /tmp/kalpion-staging-deploy.tar.gz .
+
+      - name: Copy deployment package to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.HOSTINGER_VPS_IP }}
+          username: ${{ secrets.HOSTINGER_SSH_USER }}
+          port: ${{ secrets.HOSTINGER_SSH_PORT }}
+          key: ${{ secrets.HOSTINGER_SSH_PRIVATE_KEY }}
+          source: "kalpion-staging-deploy.tar.gz"
+          target: "/tmp"
+
+      - name: Deploy staging on VPS
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.HOSTINGER_VPS_IP }}
+          username: ${{ secrets.HOSTINGER_SSH_USER }}
+          port: ${{ secrets.HOSTINGER_SSH_PORT }}
+          key: ${{ secrets.HOSTINGER_SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+            cd /opt/kalpion-staging
+
+            # Staging is set up by hand once (database copy, .env, gateway vhost). Refuse to
+            # deploy into a folder that was never prepared rather than half-create one.
+            test -f backend/.env || { echo "/opt/kalpion-staging/backend/.env missing - staging was never set up"; exit 1; }
+            grep -q '^OUTBOUND_MAIL_ALLOW=.' backend/.env || { echo "Refusing to deploy: OUTBOUND_MAIL_ALLOW is not set, staging could email real users"; exit 1; }
+            grep -q '^OUTBOUND_SMS_SUPPRESS=1' backend/.env || { echo "Refusing to deploy: OUTBOUND_SMS_SUPPRESS=1 is not set, staging could text real users"; exit 1; }
+
+            cp backend/.env /tmp/kalpion-staging-backend.env
+            tar -xzf /tmp/kalpion-staging-deploy.tar.gz -C /opt/kalpion-staging
+            cp /tmp/kalpion-staging-backend.env backend/.env
+            rm -f /tmp/kalpion-staging-backend.env /tmp/kalpion-staging-deploy.tar.gz
+
+            C="docker compose -f docker-compose.staging.yml -p kalpion-staging"
+            $C build --pull stg-api stg-web
+            $C up -d stg-db
+            $C up -d --no-deps stg-api stg-web
+
+            for i in $(seq 1 30); do
+              docker exec kalpion-stg-db mariadb-admin ping -h 127.0.0.1 --silent >/dev/null 2>&1 && break
+              sleep 2
+            done
+
+            echo "Running database migrations on the staging database..."
+            docker exec kalpion-stg-api npm run migrate
+
+            echo "Checking backend..."
+            for i in $(seq 1 15); do
+              if docker exec kalpion-stg-api node -e "require('http').get({host:'127.0.0.1',port:4000,path:'/api/health',headers:{'x-forwarded-proto':'https'}},r=>{let b='';r.on('data',c=>b+=c);r.on('end',()=>process.exit(r.statusCode===200&&b.includes('\"status\":\"ok\"')?0:1))}).on('error',()=>process.exit(1))"; then
+                healthy=1; break
+              fi
+              sleep 3
+            done
+            if [ "${healthy:-0}" != "1" ]; then docker logs --tail 40 kalpion-stg-api || true; exit 1; fi
+
+            echo "Checking the public staging site..."
+            for i in $(seq 1 10); do
+              home=$(curl -s https://kalpion-staging.ifqm.org.in/ || true)
+              if echo "$home" | grep -q '<div id="root">' && \
+                 [ "$(curl -s -o /dev/null -w '%{http_code}' https://kalpion-staging.ifqm.org.in/api/health)" = "200" ]; then
+                site_ok=1; break
+              fi
+              sleep 5
+            done
+            if [ "${site_ok:-0}" != "1" ]; then echo "Staging containers are up but https://kalpion-staging.ifqm.org.in does not answer correctly"; exit 1; fi
+
+            docker image prune -f >/dev/null 2>&1 || true
+            echo "Staging deployment successful."
+
+      - name: Verify staging serves Kalpion with a valid certificate
+        if: always()
+        run: bash scripts/check-ifqm-sites.sh kalpion-staging

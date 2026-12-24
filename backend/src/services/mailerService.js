@@ -1,5 +1,6 @@
 /** Email service - Node/nodemailer equivalent of PHP api/mailer.php. */
 import nodemailer from 'nodemailer';
+import { mailHeld } from '../utils/outboundGuard.js';
 import config from '../config/index.js';
 import logger from '../utils/logger.js';
 import { mailConfig, sendZeptoMail } from './zeptoMailService.js';
@@ -109,6 +110,12 @@ export async function sendViaPlatform(toEmail, toName, subject, bodyHtml, attach
   // No address is a normal state, not an error.
   if (!String(toEmail || '').trim()) {
     return { success: false, skipped: true, error: 'No email address on file for this recipient.' };
+  }
+
+  // Staging: only allow-listed recipients get real mail (see utils/outboundGuard.js).
+  if (mailHeld(toEmail)) {
+    logger.info(`email: HELD by OUTBOUND_MAIL_ALLOW - not sent to ${maskEmail(toEmail)} (${String(subject || '').slice(0, 80)})`);
+    return true;
   }
 
   const { host, port, from, fromName, transport } = config.platformMail;
@@ -297,6 +304,12 @@ export async function sendSmtpEmail(settings, toEmail, toName, subject, bodyHtml
   // No address is a normal state, not an error.
   if (!String(toEmail || '').trim()) {
     return { success: false, skipped: true, error: 'No email address on file for this recipient.' };
+  }
+
+  // Staging: only allow-listed recipients get real mail (see utils/outboundGuard.js).
+  if (mailHeld(toEmail)) {
+    logger.info(`email: HELD by OUTBOUND_MAIL_ALLOW - not sent to ${maskEmail(toEmail)} (${String(subject || '').slice(0, 80)})`);
+    return true;
   }
 
   // A tenant with its own SMTP host keeps using it - mail appearing to come from the

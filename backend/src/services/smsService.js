@@ -1,5 +1,6 @@
 /** SMS delivery - MOM 29 Jul 2026 §4.1. */
 import config from '../config/index.js';
+import { smsSuppressed } from '../utils/outboundGuard.js';
 import logger from '../utils/logger.js';
 import { masterDb } from '../database/master.js';
 import { DLT_TEMPLATES, SENDER_ID_RE, senderHeader, resolveTemplate } from '../config/smsTemplates.js';
@@ -120,6 +121,12 @@ export function kaleyraMissing(cfg = config.sms, purpose = 'login') {
 }
 
 async function deliver(chosen, to, message, purpose = 'login') {
+  // Staging: never text real numbers from a copy of live data (see utils/outboundGuard.js).
+  // The message - one-time code included - goes to the server log so testers can still sign in.
+  if (smsSuppressed()) {
+    logger.info(`[SMS:suppressed] to ${maskPhone(to)} :: ${message}`);
+    return { sent: true, provider: 'suppressed', detail: 'OUTBOUND_SMS_SUPPRESS is on - written to the server log' };
+  }
   if (chosen === 'log') {
     if (config.env === 'production') {
       // Fail closed. Returning "sent" here would mean users never receive a code while the

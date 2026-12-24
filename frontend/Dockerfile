@@ -9,6 +9,9 @@ COPY frontend/ ./
 
 ARG VITE_API_URL
 ENV VITE_API_URL=$VITE_API_URL
+# "staging" adds the STAGING ribbon (src/main.jsx); production leaves it empty.
+ARG VITE_APP_ENV=
+ENV VITE_APP_ENV=$VITE_APP_ENV
 
 RUN npm run build
 

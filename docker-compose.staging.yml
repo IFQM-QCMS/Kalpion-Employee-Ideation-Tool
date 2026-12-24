@@ -1,0 +1,79 @@
+# Kalpion STAGING - runs beside production on kalpion-prod, fully separate from it.
+#
+# Deployed by .github/workflows/staging.yml into /opt/kalpion-staging from the `staging`
+# branch. Its own database (a copy of live data taken when staging was set up), its own
+# uploads, its own .env and JWT secret - nothing here can read or write production's data.
+#
+# Two rules this file depends on:
+#   - Service names must NOT match production's (kalpion-api, kalpion-web, kalpion-db).
+#     Both stacks join the shared ifqm-new-sites network, where a service name is also a DNS
+#     alias; a staging service named kalpion-api would let the gateway send live traffic here.
+#   - Always run compose with this file and project name. /opt/kalpion-staging/.env sets
+#     COMPOSE_FILE and COMPOSE_PROJECT_NAME so a bare `docker compose ...` there is safe.
+#
+# backend/.env on the server keeps mail and SMS from reaching anyone real:
+#   OUTBOUND_MAIL_ALLOW=<tester addresses>  and  OUTBOUND_SMS_SUPPRESS=1
+# (see backend/src/utils/outboundGuard.js).
+
+name: kalpion-staging
+
+services:
+  stg-db:
+    image: mariadb:10.11
+    container_name: kalpion-stg-db
+    restart: unless-stopped
+    # Small on purpose: staging shares the server with production and holds test data only.
+    command:
+      - --max-connections=${DB_MAX_CONNECTIONS:-120}
+      - --innodb-buffer-pool-size=${DB_BUFFER_POOL_SIZE:-256M}
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ifqm_master
+      MARIADB_USER: ifqm_app
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD}
+    volumes:
+      - kalpion-stg-db-data:/var/lib/mysql
+      - ./db/docker-init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - kalpion-stg-internal
+
+  stg-api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: kalpion-stg-api
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    volumes:
+      - ./backend/uploads:/app/uploads
+      - ./db:/db:ro
+      - "./User manuals:/User manuals:ro"
+    depends_on:
+      - stg-db
+    networks:
+      - kalpion-stg-internal
+      - ifqm-new-sites
+
+  stg-web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_URL: https://kalpion-staging.ifqm.org.in/api
+        VITE_APP_ENV: staging
+    container_name: kalpion-stg-web
+    restart: unless-stopped
+    depends_on:
+      - stg-api
+    networks:
+      - ifqm-new-sites
+
+networks:
+  kalpion-stg-internal:
+    driver: bridge
+  ifqm-new-sites:
+    external: true
+
+volumes:
+  kalpion-stg-db-data:

@@ -2,6 +2,7 @@
 import config from '../config/index.js';
 import { masterDb } from '../database/master.js';
 import logger from '../utils/logger.js';
+import { mailHeld } from '../utils/outboundGuard.js';
 import { networkReason } from './smsService.js';
 
 // This file used to carry a live send token and the SMTP username and password as literal
@@ -74,6 +75,12 @@ export async function sendZeptoMail({ to, toName, subject, html, cfg } = {}) {
 
   const address = headerSafe(to);
   if (!address) return { sent: false, detail: 'no recipient' };
+
+  // Staging: only allow-listed recipients get real mail (see utils/outboundGuard.js).
+  if (mailHeld(address)) {
+    logger.info(`email: HELD by OUTBOUND_MAIL_ALLOW - not sent (${String(subject || '').slice(0, 80)})`);
+    return { sent: true, detail: 'held by OUTBOUND_MAIL_ALLOW (staging)' };
+  }
 
   try {
     const res = await fetch(c.endpoint, {

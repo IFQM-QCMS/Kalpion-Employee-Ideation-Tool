@@ -22,6 +22,7 @@ SITES=(
   "skills|skills.ifqm.org.in|IFQM Skills"
   "dwm|dwm.ifqm.org.in|DWM"
   "kalpion|kalpion.ifqm.org.in|Kalpion"
+  "kalpion-staging|kalpion-staging.ifqm.org.in|Kalpion"
   "octaqube|octaqube.ifqm.org.in|OctaQube"
 )
 
