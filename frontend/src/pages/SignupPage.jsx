@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { registrationsApi } from '../services/api';
 import InfoDot from '../components/InfoDot';
+import CodeSlots from '../components/CodeSlots';
 import { isValidGstin, panFromGstin } from '../utils/gstin';
 
 // MSME self-registration.
@@ -72,6 +73,10 @@ export default function SignupPage() {
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [otpMsg, setOtpMsg] = useState('');
+  // Separate from the shared `error` banner, which both OTP fields share - without its own
+  // status, a failed e-mail code would also shake the unrelated phone field sitting right
+  // below it on the same step.
+  const [emailOtpStatus, setEmailOtpStatus] = useState('idle');
 
   // The mobile leg of the same exercise.
   const [phoneOtpSent, setPhoneOtpSent] = useState(false);
@@ -80,6 +85,7 @@ export default function SignupPage() {
   const [sendingPhoneOtp, setSendingPhoneOtp] = useState(false);
   const [verifyingPhoneOtp, setVerifyingPhoneOtp] = useState(false);
   const [phoneOtpMsg, setPhoneOtpMsg] = useState('');
+  const [phoneOtpStatus, setPhoneOtpStatus] = useState('idle');
   const [smsAvailable, setSmsAvailable] = useState(null);
 
   useEffect(() => {
@@ -114,7 +120,7 @@ export default function SignupPage() {
       setError(msg); setOtpMsg(msg);
       return;
     }
-    setError(''); setOtpMsg('Sending verification code...'); setSendingOtp(true);
+    setError(''); setOtpMsg('Sending verification code...'); setEmailOtpStatus('idle'); setSendingOtp(true);
     try {
       const res = await registrationsApi.sendOtp(email);
       if (res.data?.success || res.data?.expires_in) {
@@ -139,7 +145,7 @@ export default function SignupPage() {
       setError(msg); setOtpMsg(msg);
       return;
     }
-    setError(''); setOtpMsg('Verifying code...'); setVerifyingOtp(true);
+    setError(''); setOtpMsg('Verifying code...'); setEmailOtpStatus('idle'); setVerifyingOtp(true);
     try {
       const res = await registrationsApi.verifyOtp(email, otpCode.trim());
       if (res.data?.success && res.data?.verified) {
@@ -147,11 +153,11 @@ export default function SignupPage() {
         setOtpMsg('✓ Email address verified successfully!');
       } else {
         const msg = res.data?.error || 'Incorrect or expired verification code.';
-        setError(msg); setOtpMsg(msg);
+        setError(msg); setOtpMsg(msg); setEmailOtpStatus('error');
       }
     } catch (err) {
       const msg = err?.response?.data?.error || 'Incorrect verification code.';
-      setError(msg); setOtpMsg(msg);
+      setError(msg); setOtpMsg(msg); setEmailOtpStatus('error');
     }
     setVerifyingOtp(false);
   }
@@ -162,7 +168,7 @@ export default function SignupPage() {
       setError('Please enter a valid 10-digit Indian mobile number first.');
       return;
     }
-    setError(''); setPhoneOtpMsg(''); setSendingPhoneOtp(true);
+    setError(''); setPhoneOtpMsg(''); setPhoneOtpStatus('idle'); setSendingPhoneOtp(true);
     try {
       const res = await registrationsApi.sendPhoneOtp(phone);
       if (res.data?.success) {
@@ -182,17 +188,17 @@ export default function SignupPage() {
       setError('Please enter the 6-digit code sent to your mobile.');
       return;
     }
-    setError(''); setPhoneOtpMsg(''); setVerifyingPhoneOtp(true);
+    setError(''); setPhoneOtpMsg(''); setPhoneOtpStatus('idle'); setVerifyingPhoneOtp(true);
     try {
       const res = await registrationsApi.verifyPhoneOtp(form.contact_phone.trim(), phoneOtpCode.trim());
       if (res.data?.success && res.data?.verified) {
         setPhoneVerified(true);
         setPhoneOtpMsg('✓ Mobile number verified successfully!');
       } else {
-        setError(res.data?.error || 'Incorrect or expired code.');
+        setError(res.data?.error || 'Incorrect or expired code.'); setPhoneOtpStatus('error');
       }
     } catch (err) {
-      setError(err?.response?.data?.error || 'Incorrect code.');
+      setError(err?.response?.data?.error || 'Incorrect code.'); setPhoneOtpStatus('error');
     }
     setVerifyingPhoneOtp(false);
   }
@@ -540,21 +546,14 @@ export default function SignupPage() {
 
                         {!emailVerified && form.contact_email.trim().length > 0 && (
                           <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={8}
-                              placeholder="6-digit code"
+                            <CodeSlots
+                              length={6}
                               value={otpCode}
-                              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleVerifyEmailOtp(e);
-                                }
-                              }}
-                              style={{ width: 200, letterSpacing: '3px', fontWeight: 700, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)' }}
+                              onChange={setOtpCode}
+                              status={emailOtpStatus}
+                              disabled={verifyingOtp}
+                              ariaLabel="Email verification code"
+                              onComplete={(code) => { if (code.length === 6) handleVerifyEmailOtp(); }}
                             />
                             <button
                               type="button"
@@ -606,6 +605,7 @@ export default function SignupPage() {
                               setPhoneOtpSent(false);
                               setPhoneOtpCode('');
                               setPhoneOtpMsg('');
+                              setPhoneOtpStatus('idle');
                             }}
                             placeholder="+91 XXXXX XXXXX"
                             disabled={phoneVerified}
@@ -639,22 +639,14 @@ export default function SignupPage() {
 
                         {!phoneVerified && form.contact_phone.trim().length > 0 && (
                           <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              maxLength={8}
-                              placeholder="6-digit code"
+                            <CodeSlots
+                              length={6}
                               value={phoneOtpCode}
-                              onChange={(e) => setPhoneOtpCode(e.target.value.replace(/\D/g, ''))}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleVerifyPhoneOtp(e);
-                                }
-                              }}
-                              autoComplete="one-time-code"
-                              style={{ width: 200, letterSpacing: '3px', fontWeight: 700, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)' }}
+                              onChange={setPhoneOtpCode}
+                              status={phoneOtpStatus}
+                              disabled={verifyingPhoneOtp}
+                              ariaLabel="Mobile verification code"
+                              onComplete={(code) => { if (code.length === 6) handleVerifyPhoneOtp(); }}
                             />
                             <button
                               type="button"

@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
 import { authApi } from '../services/api';
-import OtpInput from '../components/OtpInput';
+import CodeSlots from '../components/CodeSlots';
 
 // Minimal "particles" auth page (adapted from appvibed01/minimal-auth).
 
@@ -651,13 +651,9 @@ export default function LoginPage() {
             </form>
           ) : (
             <form onSubmit={verifyCode}>
-              <div className="fld">
-                <span className="ic"><LockIcon /></span>
-                {/* inputMode numeric so a phone shows the number pad; one-time-code. */}
-                <input type="text" inputMode="numeric" pattern="[0-9]*" maxLength={8}
-                  value={otpCode} onChange={e => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder={t('login.otp_code_ph')} autoComplete="one-time-code" required autoFocus
-                  style={{ letterSpacing:'.35em', fontWeight:700 }} />
+              <div aria-live="polite" style={{ margin: '4px 0' }}>
+                <CodeSlots value={otpCode} onChange={setOtpCode} length={otpLen} autoFocus
+                  disabled={loading} status={error ? 'error' : 'idle'} ariaLabel={t('login.otp_code_ph')} />
               </div>
               <button type="submit" className="go" disabled={loading || otpCode.length < 4}>
                 {loading ? t('login.signing_in') : t('login.otp_verify')}
@@ -760,8 +756,8 @@ export default function LoginPage() {
               <form className="stage" onSubmit={handleVerifyActivationCode}>
                 {activationPhone && <p className="sub" style={{ fontWeight:700, color:'var(--heading)' }}>{activationPhone}</p>}
                 <div aria-live="polite">
-                  <OtpInput value={actCode} onChange={setActCode} length={otpLen}
-                    disabled={actVerifying} error={!!error} label={t('login.verify_phone_heading')} />
+                  <CodeSlots value={actCode} onChange={setActCode} length={otpLen} autoFocus
+                    disabled={actVerifying} status={error ? 'error' : 'idle'} ariaLabel={t('login.verify_phone_heading')} />
                 </div>
                 <button type="submit" className="go" disabled={actVerifying || actCode.length < otpLen}>
                   {actVerifying ? t('login.activate_verifying') : t('login.activate_verify')}

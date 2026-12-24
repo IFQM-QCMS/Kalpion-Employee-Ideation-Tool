@@ -4,7 +4,7 @@ import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
 import { usersApi, authApi } from '../services/api';
 import { formatRole } from '../utils/helpers';
-import OtpInput from '../components/OtpInput';
+import CodeSlots from '../components/CodeSlots';
 
 const CheckIcon = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -21,8 +21,9 @@ function PhoneChange({ current, onChanged, t }) {
   const [code, setCode]   = useState('');
   const [stage, setStage] = useState('enter');   // 'enter' | 'verify'
   const [busy, setBusy]   = useState(false);
+  const [codeStatus, setCodeStatus] = useState('idle');
 
-  const reset = () => { setOpen(false); setPhone(''); setCode(''); setStage('enter'); };
+  const reset = () => { setOpen(false); setPhone(''); setCode(''); setStage('enter'); setCodeStatus('idle'); };
 
   async function sendCode() {
     setBusy(true);
@@ -38,6 +39,7 @@ function PhoneChange({ current, onChanged, t }) {
 
   async function confirm() {
     setBusy(true);
+    setCodeStatus('idle');
     try {
       const r = await usersApi.confirmPhoneChange(phone.trim(), code.trim());
       showToast(r.data?.message || t('profile.phone_changed'), 'success');
@@ -45,6 +47,7 @@ function PhoneChange({ current, onChanged, t }) {
       reset();
     } catch (err) {
       showToast(err?.response?.data?.error || t('msg.network_error'), 'danger');
+      setCodeStatus('error');
     }
     setBusy(false);
   }
@@ -76,10 +79,8 @@ function PhoneChange({ current, onChanged, t }) {
         </>
       ) : (
         <>
-          <input className="form-control" inputMode="numeric" maxLength={6} value={code} autoFocus
-            autoComplete="one-time-code" placeholder={t('login.otp_code_ph')}
-            style={{ letterSpacing: 3, fontWeight: 700 }}
-            onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ''))} />
+          <CodeSlots value={code} onChange={setCode} length={6} autoFocus
+            status={codeStatus} ariaLabel={t('login.otp_code_ph')} />
           <div style={{ display: 'flex', gap: 8 }}>
             <button className="btn btn-primary btn-sm" disabled={busy || code.length < 4} onClick={confirm}>
               {busy ? t('msg.loading') : t('profile.phone_confirm')}
@@ -183,8 +184,8 @@ function PasswordChange({ t, hasPhone }) {
       <form onSubmit={submit} style={{ display: 'grid', gap: 12 }}>
           {maskedTarget && <span className="hint">{t('profile.pw_code_to', { target: maskedTarget })}</span>}
 
-          <OtpInput value={code} onChange={setCode} length={otpLen} disabled={busy}
-            error={!!error} label={t('login.otp_code_ph')} />
+          <CodeSlots value={code} onChange={setCode} length={otpLen} disabled={busy} autoFocus
+            status={error ? 'error' : 'idle'} ariaLabel={t('login.otp_code_ph')} />
 
           <input className="form-control" type={showPw ? 'text' : 'password'} value={newPw}
             onChange={(e) => setNewPw(e.target.value)} placeholder={t('pw.new')}
