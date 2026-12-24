@@ -118,7 +118,8 @@ export async function resolveTenantBySlug(slug, host = 'localhost') {
 
 /** Get (or lazily create) the connection pool for a tenant. */
 /** The most tenant pools this process will hold open at once. */
-const MAX_POOLS = Math.max(4, parseInt(process.env.DB_MAX_POOLS, 10) || 50);
+// Well above the organisation count by default - see .env.example on cache thrash.
+const MAX_POOLS = Math.max(4, parseInt(process.env.DB_MAX_POOLS, 10) || 500);
 
 /** Drop the least recently used pools until the cache is within its cap. */
 function evictIfOverCap() {
@@ -127,11 +128,44 @@ function evictIfOverCap() {
     const pool = poolCache.get(oldestKey);
     poolCache.delete(oldestKey);
     logger.info(`db: evicted least-recently-used pool ${oldestKey} (cap ${MAX_POOLS})`);
-    // Not awaited - see the note above. Draining happens in the background.
+    endWhenIdle(pool);
+  }
+}
+
+/*
+ * Close an evicted pool only once nothing is using it.
+ *
+ * mysql2's pool.end() destroys connections that are still checked out and rejects queued
+ * waiters with "Pool is closed". Evicting a pool that a request (or the scheduler) was in
+ * the middle of using therefore failed that request outright. A request that already holds
+ * the pool object keeps working; we wait until the pool has no borrowed connections and no
+ * queue, or give up waiting after EVICT_MAX_WAIT_MS and close it regardless.
+ */
+const rawOf = new WeakMap();
+const EVICT_POLL_MS = 2000;
+const EVICT_MAX_WAIT_MS = 120000;
+function poolBusy(promisePool) {
+  const raw = promisePool?.pool ?? promisePool; // mysql2/promise keeps the real pool here
+  try {
+    const all = raw?._allConnections?.length ?? 0;
+    const free = raw?._freeConnections?.length ?? 0;
+    const queued = raw?._connectionQueue?.length ?? 0;
+    return all - free > 0 || queued > 0;
+  } catch { return false; }
+}
+function endWhenIdle(pool) {
+  const raw = rawOf.get(pool);
+  const started = Date.now();
+  const tick = () => {
+    if (poolBusy(raw) && Date.now() - started < EVICT_MAX_WAIT_MS) {
+      setTimeout(tick, EVICT_POLL_MS).unref?.();
+      return;
+    }
     Promise.resolve()
       .then(() => pool.end())
       .catch((e) => logger.warn(`db: evicted pool did not close cleanly - ${e.message}`));
-  }
+  };
+  setTimeout(tick, EVICT_POLL_MS).unref?.();
 }
 
 export function getTenantPool(tenant) {
@@ -160,7 +194,9 @@ export function getTenantPool(tenant) {
     charset: 'utf8mb4',
     waitForConnections: true,
     connectionLimit: config.dbPoolSize,
-    maxIdle: Math.min(4, config.dbPoolSize),
+    // Few idle connections per organisation: with dozens of organisations, idle ones kept
+    // "just in case" were what exhausted the server's connection limit.
+    maxIdle: Math.min(Math.max(1, Number(process.env.DB_POOL_MAX_IDLE) || 3), config.dbPoolSize),
     namedPlaceholders: false,
     dateStrings: true,
     // Every connection runs in UTC.
@@ -171,6 +207,8 @@ export function getTenantPool(tenant) {
     // Keepalive, and the idle timeout that was already here - now shared with the master pool
     // so the two cannot drift.
     ...KEEPALIVE_OPTIONS,
+    // Retire idle connections sooner than the master pool does: there are many of these pools.
+    idleTimeout: 30000,
   });
 
   // `timezone: 'Z'` above only tells mysql2 how to CONVERT Date objects, and with
@@ -190,6 +228,7 @@ export function getTenantPool(tenant) {
   }
 
   const pool = resilientPool(raw, tenant.db_name);
+  rawOf.set(pool, raw);
   poolCache.set(key, pool);
   evictIfOverCap();
   return pool;

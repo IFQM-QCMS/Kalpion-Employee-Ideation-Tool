@@ -6,7 +6,7 @@ import { defaultTrialPlan } from './planService.js';
 import logger from '../utils/logger.js';
 import { verifyGstin } from '../utils/gstin.js';
 import { createTenant } from './platformService.js';
-import bcrypt from 'bcryptjs';
+import bcrypt from '../utils/bcrypt.js';
 import * as verification from './verificationService.js';
 
 // Both are delegated to verificationService, the same machinery the rest of the product

@@ -1,26 +1,74 @@
 /** Rate limiters. */
 import rateLimit from 'express-rate-limit';
 
-// Per-IP global cap. Tunable via GLOBAL_RATE_LIMIT so a large deployment (many users
-// behind one office NAT) can raise it without a code change, and load tests can run a
-// dedicated instance uncapped.
-export const globalLimiter = rateLimit({
+/*
+ * General API cap - per PERSON, with a per-IP backstop.
+ *
+ * This used to be one budget per IP. Kalpion's customers are plants and offices where
+ * hundreds of employees share one NAT address, and one page view makes several API calls,
+ * so a busy shift shared 600 calls a minute between everyone and the whole site started
+ * answering 429 for all of them at once.
+ *
+ * Signed-in traffic is now counted per user (GLOBAL_RATE_LIMIT a minute each). The key is
+ * read from the bearer token WITHOUT verifying it - that happens later, in requireAuth - so a
+ * forged token could mint fresh buckets; the per-IP backstop (GLOBAL_RATE_LIMIT_PER_IP,
+ * default 10x) is what still bounds that. Signed-out traffic is per IP, as before.
+ */
+function tokenSubject(req) {
+  const h = req.headers?.authorization || '';
+  if (!h.startsWith('Bearer ')) return null;
+  const part = h.slice(7).split('.')[1];
+  if (!part || part.length > 4096) return null;
+  try {
+    const p = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+    const id = p?.user?.id;
+    return id ? `u:${p.org_slug || ''}:${id}` : null;
+  } catch { return null; }
+}
+const perUserLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: Number(process.env.GLOBAL_RATE_LIMIT) || 300,
+  max: Number(process.env.GLOBAL_RATE_LIMIT) || 600,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => tokenSubject(req) || `ip:${req.ip}`,
   message: { success: false, error: 'Too many requests. Please slow down.' },
 });
+const perIpBackstop = rateLimit({
+  windowMs: 60 * 1000,
+  max: Number(process.env.GLOBAL_RATE_LIMIT_PER_IP) || (Number(process.env.GLOBAL_RATE_LIMIT) || 600) * 10,
+  standardHeaders: false,
+  legacyHeaders: false,
+  message: { success: false, error: 'Too many requests from this network. Please slow down.' },
+});
+export const globalLimiter = [perIpBackstop, perUserLimiter];
 
-/** Login / forgot-password / reset. */
-export const authLimiter = rateLimit({
+/*
+ * Login / forgot-password / reset - failures only.
+ *
+ * Was 30 failures per IP per 15 minutes: thirty mistyped passwords across a whole plant
+ * locked EVERYONE on that network out of signing in. Now per (IP, account) at
+ * AUTH_RATE_LIMIT, with a per-IP backstop (AUTH_RATE_LIMIT_PER_IP, default 300) against
+ * spraying many accounts from one address. Per-account lockout in authService still applies.
+ */
+const authIdentity = (req) => String(req.body?.email || req.body?.identifier || req.body?.phone || '').trim().toLowerCase();
+const authPerAccountLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: Number(process.env.AUTH_RATE_LIMIT) || 30,
+  max: Number(process.env.AUTH_RATE_LIMIT) || 20,
   standardHeaders: true,
   legacyHeaders: false,
-  skipSuccessfulRequests: true, // only failures count against the budget
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `${req.ip}:${authIdentity(req)}`,
   message: { success: false, error: 'Too many authentication attempts. Please try again later.' },
 });
+const authPerIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.AUTH_RATE_LIMIT_PER_IP) || 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  message: { success: false, error: 'Too many authentication attempts. Please try again later.' },
+});
+export const authLimiter = [authPerIpLimiter, authPerAccountLimiter];
 
 /*
  * Account-identify (the sign-in screen's "does this exist, and does it have a password"
@@ -50,7 +98,8 @@ const identifyPerIdentifierLimiter = rateLimit({
 
 const identifyPerIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: Number(process.env.IDENTIFY_RATE_LIMIT_PER_IP) || 300,
+  // A plant's whole shift signs in through one address within minutes.
+  max: Number(process.env.IDENTIFY_RATE_LIMIT_PER_IP) || 1500,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, error: 'Too many attempts. Please try again later.' },

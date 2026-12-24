@@ -31,6 +31,35 @@ function isRetryable(err) {
 }
 
 /*
+ * One budget for every pool in the process.
+ *
+ * Each organisation has its own pool of up to DB_POOL_SIZE connections, so with many busy
+ * organisations the process asked MariaDB for (organisations x 10) connections and the
+ * server refused the rest with ER_CON_COUNT_ERROR (load test: 60 organisations, 120
+ * concurrent requests -> hundreds of "Too many connections" 500s). Every one-shot statement
+ * now takes a slot from a single process-wide budget first; past it, statements queue here
+ * (cheaply, in memory) instead of opening yet another connection. getConnection() callers
+ * (transactions, advisory locks) are not counted: they hold a connection across several
+ * statements and must never wait on a slot they might already be holding.
+ */
+const BUDGET = Math.max(4, Number(process.env.DB_CONNECTION_BUDGET) || 100);
+let inUse = 0;
+const waiting = [];
+function acquireSlot() {
+  if (inUse < BUDGET) { inUse++; return Promise.resolve(); }
+  return new Promise((resolve) => waiting.push(resolve));
+}
+function releaseSlot() {
+  const next = waiting.shift();
+  if (next) next(); else inUse--;
+}
+export function budgetStats() { return { budget: BUDGET, in_use: inUse, queued: waiting.length }; }
+
+/* The server is out of connections - worth a short wait and another try, not an error page. */
+const TOO_MANY = new Set(['ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS']);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/*
  * Wrap a mysql2 promise pool so a dead pooled connection costs one retry instead of one
  * error page.
  */
@@ -42,9 +71,30 @@ export function resilientPool(pool, label) {
       + '- the connection was discarded, no request was affected');
   });
 
+  const once = async (method, sql, params) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return params === undefined ? await pool[method](sql) : await pool[method](sql, params);
+      } catch (err) {
+        if (!TOO_MANY.has(err?.code) || attempt >= 4) throw err;
+        if (attempt === 1) logger.warn(`db(${label}): server out of connections - backing off and retrying`);
+        await sleep(50 * attempt + Math.floor(Math.random() * 100));
+      }
+    }
+  };
+
   const run = async (method, sql, params) => {
+    await acquireSlot();
     try {
-      return params === undefined ? await pool[method](sql) : await pool[method](sql, params);
+      return await runInner(method, sql, params);
+    } finally {
+      releaseSlot();
+    }
+  };
+
+  const runInner = async (method, sql, params) => {
+    try {
+      return await once(method, sql, params);
     } catch (err) {
       if (!isRetryable(err)) throw err;
 
@@ -52,7 +102,7 @@ export function resilientPool(pool, label) {
       // call opens or borrows a different one.
       logger.warn(`db(${label}): ${err.code} on a pooled connection - retrying once on a fresh one`);
       try {
-        return params === undefined ? await pool[method](sql) : await pool[method](sql, params);
+        return await once(method, sql, params);
       } catch (again) {
         logger.error(`db(${label}): retry also failed [${again.code || again.message}]`);
         throw again;

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { KalpionLogo } from '../components/Brand';
 import { Link } from 'react-router-dom';
 import { registrationsApi } from '../services/api';
 import InfoDot from '../components/InfoDot';
@@ -412,7 +413,7 @@ export default function SignupPage() {
 
       <div className="wrap">
         <Link to="/" className="brand" aria-label="Kalpion home">
-          <img src="/assets/kalpion-logo.png" alt="Kalpion" onError={(e) => { e.target.style.display = 'none'; }} />
+          <KalpionLogo size={44} />
         </Link>
 
         {done ? (

@@ -6,6 +6,7 @@ import { useLang } from '../../context/LangContext';
 import { isPrivileged, canViewReports, isAdmin, isSuperAdmin, isPlatformAdmin, formatRole } from '../../utils/helpers';
 import { SUPPORTED_LANGS, LANG_NAMES } from '../../i18n/translations';
 import { isDarkTheme, toggleTheme } from '../../utils/theme';
+import { KalpionMark } from '../Brand';
 
 // Shared with the phone's bottom tab bar, so the same destination has the same icon in both.
 export const NAV_ICONS = {
@@ -38,7 +39,7 @@ export const NAV_ICONS = {
  */
 export default function Sidebar({ collapsed, onToggle, mobile = false, open = false, onClose }) {
   const { user, logout } = useAuth();
-  const { orgName, logo } = useBranding();
+  const { orgName, logo, hasCustomLogo } = useBranding();
   const { t, lang, setLang } = useLang();
   const navigate  = useNavigate();
   const location  = useLocation();
@@ -87,13 +88,15 @@ export default function Sidebar({ collapsed, onToggle, mobile = false, open = fa
     >
       {/* The organisation's own logo and name, not IFQM's - a TVS employee sees TVS here, an L&T employee sees L&T. */}
       <div className="sidebar-logo" onClick={mobile ? onClose : onToggle} style={{ cursor:'pointer' }} title={orgName}>
-        <img
-          src={logo}
-          alt={orgName}
-          style={{ height:28,flexShrink:0,background:'#fff',borderRadius:6,padding:'3px 8px',objectFit:'contain',boxShadow:'0 1px 3px rgba(0,0,0,.15)' }}
-          onError={e => { e.target.style.display='none'; }}
-        />
-        <span style={{ fontWeight:700,letterSpacing:'-.3px',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap' }}>
+        {/* A tenant that has uploaded a logo sees it here; one that has not sees the Kalpion mark rather than another company's logo. */}
+        {hasCustomLogo && !isPA ? (
+          <span className="sidebar-org-mark">
+            <img src={logo} alt="" onError={e => { e.target.style.display='none'; }} />
+          </span>
+        ) : (
+          <span className="sidebar-org-mark is-kalpion"><KalpionMark size={20} title="" ink="currentColor" /></span>
+        )}
+        <span style={{ overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap' }}>
           {orgName || t('app.name')}
         </span>
       </div>

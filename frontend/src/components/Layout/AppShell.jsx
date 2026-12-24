@@ -77,6 +77,7 @@ export default function AppShell({ children }) {
           onToggleSidebar={() => (mobile ? setDrawerOpen(v => !v) : setCollapsed(v => !v))}
         />
         <div id="content" ref={contentRef}>
+          <div className="content-inner">
           {/* Where the organisation's account stands, if it is worth saying. */}
           <BillingBanner />
           {/* Renders nothing on a top-level screen - see Breadcrumbs. */}
@@ -84,6 +85,7 @@ export default function AppShell({ children }) {
           {/* Renders nothing on a page outside the main nav order - see PageNav. */}
           <PageNav />
           {children}
+          </div>
         </div>
         {mobile && <MobileTabBar menuOpen={drawerOpen} onMore={() => setDrawerOpen(v => !v)} />}
       </div>

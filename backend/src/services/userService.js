@@ -2,7 +2,7 @@
  * User service - Node port of the user-management actions in PHP api/users.php: list,
  * admin_users, create_user, update_user, delete_user, managers, hierarchy, profile.
  */
-import bcrypt from 'bcryptjs';
+import bcrypt from '../utils/bcrypt.js';
 import { badRequest, forbidden, notFound, ApiError } from '../utils/respond.js';
 import { assertPasswordStrength } from './authService.js';
 import { randomTempPassword } from './userImportService.js';
