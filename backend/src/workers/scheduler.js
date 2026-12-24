@@ -114,6 +114,8 @@ async function housekeeping() {
         if (r.moved || r.stranded) {
           logger.info(`scheduler: ${t.slug} - ${r.moved} idea(s) re-routed, ${r.stranded} with nobody to act`);
         }
+        const e = await ideaService.escalateOverdueIdeas(getTenantPool(t));
+        if (e.escalated) logger.info(`scheduler: ${t.slug} - ${e.escalated} overdue idea(s) escalated`);
       } catch (e) {
         // One customer's database must not stop the others being repaired.
         logger.warn(`scheduler: approval repair failed for ${t.slug}`, e.message);

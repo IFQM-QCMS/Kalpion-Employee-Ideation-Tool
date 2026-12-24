@@ -154,10 +154,15 @@ export async function resolveTenantByLogin(rawIdentifier) {
       [key]
     );
     if (rows.length) {
-      const tenant = await resolveTenant({ slug: rows[0].tenant_slug }).catch(() => null);
+      const tenant = await resolveTenant({ slug: rows[0].tenant_slug }).catch((e) => {
+        // A paused workspace is an answer the person signing in needs to hear.
+        if (e?.extra?.code === 'WORKSPACE_PAUSED') throw e;
+        return null;
+      });
       if (tenant) return tenant;
     }
   } catch (e) {
+    if (e?.extra?.code === 'WORKSPACE_PAUSED') throw e;
     logger.warn('login_directory lookup failed', e.message);
   }
 

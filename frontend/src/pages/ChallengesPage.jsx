@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { challengesApi } from '../services/api';
+import { challengesApi, errorMessage } from '../services/api';
 import { isPrivileged, fmtDate, parseServerDate } from '../utils/helpers';
+import { PageHeader } from '../components/UI';
 
 export default function ChallengesPage() {
   const { user }       = useAuth();
@@ -25,7 +26,7 @@ export default function ChallengesPage() {
       const res = await challengesApi.list();
       if (res.data.success) setList(res.data.challenges || []);
       else setError(res.data.error || t('challenges.load_failed'));
-    } catch { setError(t('challenges.load_failed')); }
+    } catch (e) { setError(errorMessage(e, t('challenges.load_failed'))); }
     setLoading(false);
   }
 
@@ -38,7 +39,7 @@ export default function ChallengesPage() {
       const res = await challengesApi.create({ title: title.trim(), description: desc, deadline: deadline || null });
       if (res.data.success) { showToast(t('challenges.created'), 'success'); load(); }
       else showToast(res.data.error || t('msg.error'), 'danger');
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   async function handleClose(id) {
@@ -47,18 +48,17 @@ export default function ChallengesPage() {
       const res = await challengesApi.update({ id, status: 'closed' });
       if (res.data.success) { showToast(t('challenges.closed'), 'success'); load(); }
       else showToast(res.data.error || t('msg.error'), 'danger');
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   return (
     <>
-      <div style={{ display:'flex',justifyContent:'flex-end',marginBottom:16 }}>
-        {isPriv && (
-          <button className="btn btn-primary btn-sm" id="btn-new-challenge" onClick={handleCreate}>
+      <PageHeader title={t('nav.challenges')} subtitle={t('ph.challenges_sub')}
+        actions={isPriv && (
+          <button className="btn btn-primary" id="btn-new-challenge" onClick={handleCreate}>
             {t('challenges.new')}
           </button>
-        )}
-      </div>
+        )} />
 
       {error   && <div className="alert alert-danger">{error}</div>}
 

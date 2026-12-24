@@ -9,7 +9,10 @@ import { heavyLimiter } from '../middleware/rateLimiter.js';
 
 const router = Router();
 
-router.get('/', requireAuth, score.score);                        // action=score&id=
+// GTM-016: this RECOMPUTES and overwrites an idea's score (and calls the AI provider when one
+// is configured), and it returned the scoring reason even where predictions are hidden from
+// employees. No screen calls it; it is an administrator's tool.
+router.get('/', requireRole('admin'), heavyLimiter, score.score); // action=score&id=
 // Batch rescore walks every idea through the AI scorer - one click, unbounded cost (and
 // real money if a provider key is configured). Cap it.
 router.post('/batch-rescore', requireRole('admin'), heavyLimiter, score.batchRescore);

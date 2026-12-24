@@ -132,7 +132,7 @@ export default function UserGuidePage() {
             <div style={{ fontSize:12, color:'var(--subtle)', fontWeight:600, letterSpacing:'.05em', textTransform:'uppercase' }}>
               {guide.subtitle}
             </div>
-            <h2 style={{ margin:'4px 0 0', fontSize:20, color:'var(--heading)' }}>{guide.title}</h2>
+            <h1 className="page-h1" style={{ marginTop:4 }}>{guide.title}</h1>
           </div>
         </div>
 

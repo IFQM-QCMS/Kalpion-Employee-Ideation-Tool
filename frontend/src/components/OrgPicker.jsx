@@ -4,7 +4,7 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 const MAX_SHOWN = 50;
 
 export default function OrgPicker({
-  orgs = [], value = '', onChange, placeholder = 'Search organizations...', disabled = false,
+  orgs = [], value = '', onChange, placeholder = 'Search organisations...', disabled = false,
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -67,7 +67,7 @@ export default function OrgPicker({
         }}>
           {!matches.length && (
             <div style={{ padding: '11px 13px', fontSize: 12.5, color: 'var(--subtle)' }}>
-              No organization matches “{q}”.
+              No organisation matches “{q}”.
             </div>
           )}
           {matches.map((o) => (

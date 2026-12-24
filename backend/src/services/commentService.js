@@ -9,17 +9,26 @@ const ADMIN_ROLES = ['admin', 'executive', 'super_admin'];
 const PRIVILEGED = ['manager', 'department_manager', 'senior_manager', 'plant_head',
   'executive', 'admin', 'super_admin'];
 
+async function isDraftParticipant(db, idea, ideaId, uid) {
+  if (Number(idea.submitter_id) === uid || Number(idea.returned_by) === uid) return true;
+  const [[cos] = []] = await db.execute(
+    'SELECT 1 AS yes FROM idea_co_suggesters WHERE idea_id = ? AND user_id = ? LIMIT 1', [ideaId, uid]);
+  return !!cos;
+}
+
 /** Is this discussion open to this person? */
 async function canReadThread(db, user, ideaId) {
   if (!user) return false;
-  if (PRIVILEGED.includes(user.role)) return true;
-
   const uid = Number(user.id);
   const [[idea] = []] = await db.execute(
-    'SELECT submitter_id, current_reviewer_id FROM ideas WHERE id = ?',
+    'SELECT submitter_id, current_reviewer_id, status, returned_by FROM ideas WHERE id = ?',
     [ideaId]
   );
   if (!idea) return true;   // a missing idea is the caller's problem, not ours
+  // A draft is its authors' alone (and the approver who sent it back) - nobody, however
+  // senior, can read it through the idea, so they must not through its comments.
+  if (idea.status === 'Draft') return isDraftParticipant(db, idea, ideaId, uid);
+  if (PRIVILEGED.includes(user.role)) return true;
   if ([idea.submitter_id, idea.current_reviewer_id].some((x) => Number(x) === uid)) return true;
   const [[cos] = []] = await db.execute(
     'SELECT 1 AS yes FROM idea_co_suggesters WHERE idea_id = ? AND user_id = ? LIMIT 1', [ideaId, uid]
@@ -99,8 +108,18 @@ export async function add(db, user, b) {
   if (content === '') throw badRequest('Comment content cannot be empty.');
   if ([...content].length > 1000) throw badRequest('Comment cannot exceed 1000 characters.');
 
-  const [ideaRows] = await db.execute('SELECT id FROM ideas WHERE id = ? LIMIT 1', [ideaId]);
+  const [ideaRows] = await db.execute(
+    'SELECT id, status, submitter_id, returned_by FROM ideas WHERE id = ? LIMIT 1', [ideaId]);
   if (!ideaRows.length) throw notFound('Idea not found.');
+  // Somebody who may not read the discussion may not write into it either - and a draft
+  // belongs to its authors until it is submitted.
+  if (ideaRows[0].status === 'Draft'
+      && !(await isDraftParticipant(db, ideaRows[0], ideaId, Number(user.id)))) {
+    throw notFound('Idea not found.');
+  }
+  if (!(await canReadThread(db, user, ideaId))) {
+    throw forbidden('Comments on this idea are not open to you.');
+  }
 
   if (parentId !== null) {
     const [pRows] = await db.execute(

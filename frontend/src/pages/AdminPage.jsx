@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { usersApi, ideasApi, settingsApi, scoreApi, brandingApi, categoriesApi, integrationApi } from '../services/api';
+import { usersApi, ideasApi, settingsApi, scoreApi, brandingApi, categoriesApi, integrationApi, errorMessage } from '../services/api';
 import { formatRole, statusBadge, translateStatus, fmtDate } from '../utils/helpers';
 import { resetOrgSettings } from '../utils/orgSettings';
 import ReportingLineLookup from '../components/ReportingLineLookup';
@@ -12,6 +12,13 @@ import BulkImportModal from '../components/BulkImportModal';
 import InfoDot from '../components/InfoDot';
 import Pager, { usePager } from '../components/Pager';
 import QcBadge from '../components/QcBadge';
+import { PageHeader, StatTile } from '../components/UI';
+
+// Icon and tone for each status tile on the Overview tab.
+const ADMIN_TILE = {
+  Submitted: ['inbox', 'info'], 'Under Review': ['clock', 'warning'], Approved: ['check', 'success'],
+  Implemented: ['star', 'accent'], Rejected: ['alert', 'danger'],
+};
 
 // React's `style` prop takes an object, not a CSS string.
 const ROLE_BADGE_STYLE = {
@@ -161,7 +168,7 @@ export default function AdminPage() {
         showToast(t(res.data.deactivated ? 'admin.deactivated' : 'admin.removed', { name }), 'info');
         loadUsers();
       } else showToast(`${t('msg.error')}: ` + (res.data.error || ''), 'danger');
-    } catch { showToast(t('msg.server_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.server_error')), 'danger'); }
   }
 
   async function handleRescore() {
@@ -205,7 +212,7 @@ export default function AdminPage() {
       const res = await settingsApi.testEmail();
       if (res.data.success) showToast(t('admin.test_sent'),'success');
       else showToast(res.data.error||t('msg.error'),'danger');
-    } catch { showToast(t('msg.network_error'),'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   const filteredIdeas = ideas.filter(i => {
@@ -220,10 +227,11 @@ export default function AdminPage() {
 
   return (
     <>
+      <PageHeader title={t('nav.admin')} subtitle={t('ph.admin_sub')} />
       <div style={{ display:'flex',alignItems:'center',gap:12,flexWrap:'wrap' }}>
-        <div className="tab-bar" style={{ flex:1,minWidth:0 }}>
+        <div className="tab-bar" role="tablist" style={{ flex:1,minWidth:0 }}>
           {TAB_KEYS.map((key, i) => (
-            <div key={key} className={`tab${tab===i?' active':''}`} onClick={() => setTab(i)}>{t(key)}</div>
+            <button type="button" role="tab" aria-selected={tab === i} key={key} className={`tab${tab === i ? ' active' : ''}`} onClick={() => setTab(i)}>{t(key)}</button>
           ))}
         </div>
         {/* The org-admin manual, for whoever runs this organisation. */}
@@ -232,20 +240,19 @@ export default function AdminPage() {
       {/* Overview */}
       {tab === 0 && dash && (
         <div>
-          <div className="kpi-grid" style={{ marginTop:16 }}>
+          <div className="stat-grid" style={{ marginTop:16 }}>
             {Object.entries(counts).map(([s,c]) => (
-              <div key={s} className="kpi-card">
-                <div className="kpi-body">
-                  <div className="kpi-val">{c}</div>
-                  <div className="kpi-label">{translateStatus(s, t)}</div>
-                </div>
-              </div>
+              <StatTile key={s} label={translateStatus(s, t)} value={c}
+                icon={ADMIN_TILE[s]?.[0] || 'bulb'} tone={ADMIN_TILE[s]?.[1] || 'primary'} />
             ))}
           </div>
+          {/* The internal database name used to be shown here. It means nothing to an
+              organisation admin and tells an outsider how the platform is built; the
+              organisation code is what people actually need (it is what they sign in with). */}
           <div className="card" style={{ marginTop:16 }}>
-            <div style={{ fontWeight:700,fontSize:13,marginBottom:14 }}>{t('admin.database')}</div>
-            <div id="admin-db-name" style={{ fontSize:13,color:'var(--subtle)' }}>
-              <strong>{t('admin.database')}:</strong> ifqm_{user?.org_slug}
+            <div style={{ fontWeight:700,fontSize:13,marginBottom:6 }}>{t('admin.workspace')}</div>
+            <div id="admin-org-code" style={{ fontSize:13,color:'var(--subtle)' }}>
+              <strong>{t('login.org_code')}:</strong> {user?.org_slug}
             </div>
           </div>
         </div>
@@ -850,7 +857,7 @@ function CategoriesTab({ t, showToast }) {
       const res = await categoriesApi.list();
       setCats(res.data.categories || []);
       setError('');
-    } catch { setError(t('msg.fail_load')); }
+    } catch (e) { setError(errorMessage(e, t('msg.fail_load'))); }
     setLoading(false);
   }
 
@@ -1022,7 +1029,7 @@ function HierarchyTab({ t, showToast, currentUserId }) {
         setLabels(obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {});
       } catch { setLabels({}); }
       setStages(['originator', ...new Set(stored.filter(x => x !== 'originator'))]);
-    } catch { setError(t('msg.fail_load')); }
+    } catch (e) { setError(errorMessage(e, t('msg.fail_load'))); }
     setLoading(false);
   }
 
@@ -1724,7 +1731,7 @@ function ApprovedIdeasTab({ t, showToast }) {
       const [ir, cr] = await Promise.all([integrationApi.approvedIdeas(), integrationApi.getConfig()]);
       setIdeas(ir.data.ideas || []);
       setConfig(cr.data.config || null);
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
     setLoading(false);
   }
   async function push(ideaIds) {
@@ -1816,7 +1823,7 @@ function IntegrationTab({ t, showToast }) {
       setConfig(c); setEnabled(!!c.enabled); setApiKey('');
       // Show the override only; a blank field means "use the server default".
       setBaseUrl(c.base_url_custom ? c.base_url : '');
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
     setLoading(false);
   }
   async function save() {

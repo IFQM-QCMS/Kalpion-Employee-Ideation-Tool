@@ -652,7 +652,7 @@ export default function LandingPage() {
             <span className="hero-badge"><i aria-hidden="true" /> Built for Indian MSMEs</span>
             <h1>The best ideas in your business are already <span className="em">inside your team.</span></h1>
             <p className="lede">
-              Your operators already know what wastes an hour. IFQM gives them one place
+              Your operators already know what wastes an hour. Kalpion gives them one place
               to say so - and gives you a scored, routed, tracked pipeline instead of a
               dusty suggestion box.
             </p>
@@ -869,12 +869,14 @@ export default function LandingPage() {
 
       <footer>
         <div className="wrap foot">
-          <span>© {new Date().getFullYear()} Kalpion - IFQM</span>
-          <span style={{ display: 'flex', gap: 18 }}>
+          <span>© {new Date().getFullYear()} Kalpion · a product of IFQM</span>
+          <nav aria-label="Footer" style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
             <Link to="/login">Sign in</Link>
             <Link to="/signup">Get started</Link>
             <a href="#faq">FAQ</a>
-          </span>
+            <Link to="/privacy">Privacy Policy</Link>
+            <Link to="/terms">Terms of Use</Link>
+          </nav>
         </div>
       </footer>
     </div>

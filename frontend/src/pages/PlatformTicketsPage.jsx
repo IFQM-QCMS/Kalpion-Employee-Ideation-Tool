@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { platformApi } from '../services/api';
+import { platformApi, errorMessage } from '../services/api';
 import { fmtDate } from '../utils/helpers';
 import { STATUS_STYLE, PRIORITY_COLOR } from './SupportPage';
 import BulkArchivePanel from '../components/BulkArchivePanel';
 import OrgPicker from '../components/OrgPicker';
+import { PageHeader, StatTile } from '../components/UI';
+const toneOf = (c = '') => (/success|10b981/.test(c) ? 'success' : /warning|f59e0b/.test(c) ? 'warning'
+  : /danger/.test(c) ? 'danger' : /info|0891b2/.test(c) ? 'info' : 'primary');
 
 // Platform Support Tickets.
 const STATUSES = ['open', 'in_progress', 'waiting', 'resolved', 'closed'];
@@ -55,27 +58,18 @@ export default function PlatformTicketsPage() {
 
   return (
     <>
-      <div style={{ display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:12,flexWrap:'wrap',marginBottom:18 }}>
-        <div>
-          <h1 style={{ fontSize:26,fontWeight:800,color:'var(--heading)',margin:0,letterSpacing:'-.5px' }}>{t('pt.title')}</h1>
-          <div style={{ fontSize:13,color:'var(--subtle)',marginTop:4 }}>{t('pt.sub')}</div>
-        </div>
-        <button className="btn btn-primary" onClick={() => setShowNew(true)}>{t('pt.new')}</button>
-      </div>
+      <PageHeader title={t('pt.title')} subtitle={t('pt.sub')} actions={<>
+          <button className="btn btn-primary" onClick={() => setShowNew(true)}>{t('pt.new')}</button>
+        </>} />
 
-      <div className="kpi-grid">
+      <div className="stat-grid">
         {[
           [t('pt.kpi_total'), counts.total, 'var(--primary)'],
           [t('pt.kpi_open'), counts.open, 'var(--info)'],
           [t('pt.kpi_in_progress'), counts.in_progress, 'var(--warning)'],
           [t('pt.kpi_urgent'), counts.urgent, 'var(--danger)'],
-        ].map(([label, val, color]) => (
-          <div key={label} className="kpi-card" style={{ borderLeftColor:color }}>
-            <div className="kpi-body">
-              <div className="kpi-val" style={{ color }}>{val}</div>
-              <div className="kpi-label">{label}</div>
-            </div>
-          </div>
+        ].map(([label, val, color], i) => (
+          <StatTile key={label} label={label} value={val ?? 0} tone={toneOf(color)} icon={['inbox', 'send', 'clock', 'alert'][i]} />
         ))}
       </div>
 
@@ -279,7 +273,7 @@ function PlatformThread({ id, onClose, t, showToast }) {
     try {
       const res = await platformApi.ticket(id);
       if (res.data.success) setData(res.data);
-    } catch { showToast(t('msg.fail_load'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.fail_load')), 'danger'); }
   }
 
   async function send() {

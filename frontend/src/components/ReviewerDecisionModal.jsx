@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { ideasApi } from '../services/api';
+import { ideasApi, errorMessage } from '../services/api';
 
 export default function ReviewerDecisionModal({ ideaId, ideaCode, onClose }) {
   const { t }         = useLang();
@@ -21,7 +21,7 @@ export default function ReviewerDecisionModal({ ideaId, ideaCode, onClose }) {
         showToast(t('rd.recorded', { decision: decisionLabel() }), 'success');
         onClose();
       } else showToast(res.data.error || t('msg.server_error'), 'danger');
-    } catch { showToast(t('msg.server_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.server_error')), 'danger'); }
     setLoading(false);
   }
 

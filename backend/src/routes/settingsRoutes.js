@@ -11,7 +11,9 @@ router.get('/subscription', requireAuth, billing.mySubscription);
 
 // The organisation's own billing page: plan, dates, payment history, and - when IFQM has a
 // gateway configured - the means to pay.
-router.get('/billing', requireAuth, billing.myBilling);
+// GTM-015: plan, price and payment history are the organisation's commercial terms, not
+// every employee's business. The banner every user sees reads /subscription instead.
+router.get('/billing', requireRole('admin', 'super_admin'), billing.myBilling);
 router.post('/billing/pay', requireRole('admin', 'super_admin'), billing.payStart);
 router.post('/billing/verify', requireRole('admin', 'super_admin'), billing.payVerify);
 

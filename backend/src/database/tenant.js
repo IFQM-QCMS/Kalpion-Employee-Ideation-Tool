@@ -45,6 +45,12 @@ function stripPort(host) {
   return String(host || 'localhost').toLowerCase().replace(/:\d+$/, '');
 }
 
+export function workspacePaused() {
+  return new ApiError(403,
+    'This organisation\'s Kalpion workspace is currently paused. Please contact your '
+    + 'organisation administrator or IFQM support.', { code: 'WORKSPACE_PAUSED' });
+}
+
 /** Resolve a tenant using the PHP login priority chain. */
 export async function resolveTenant({ slug = '', host = 'localhost' } = {}) {
   const cleanSlug = sanitizeSlug(slug);
@@ -66,6 +72,11 @@ export async function resolveTenant({ slug = '', host = 'localhost' } = {}) {
       );
       const hit = rows.find(reachable);
       if (hit) return hit;
+      // GTM: a workspace the platform has put on hold used to answer "Unknown organization
+      // code" to signed-in users, and "wrong password" at sign-in. Say what is actually true.
+      const [[held] = []] = await master.execute(
+        'SELECT status FROM tenants WHERE slug = ? LIMIT 1', [cleanSlug]);
+      if (held) throw workspacePaused();
       throw new ApiError(404, 'Unknown organization code.');
     }
 

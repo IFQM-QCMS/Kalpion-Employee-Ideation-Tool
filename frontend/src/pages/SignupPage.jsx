@@ -222,7 +222,7 @@ export default function SignupPage() {
   // Every field on a step has to be filled before the next one opens.
   const FIELD_RULES = {
     company_name:  { label: 'registered company name', min: 3 },
-    proposed_slug: { label: 'preferred organization code', re: /^[a-z0-9][a-z0-9_-]{1,29}$/,
+    proposed_slug: { label: 'preferred organisation code', re: /^[a-z0-9][a-z0-9_-]{1,29}$/,
                      hint: 'Lower-case letters, numbers, hyphen or underscore.' },
     contact_name:  { label: 'full name', min: 3 },
     gstin:         {
@@ -467,7 +467,7 @@ export default function SignupPage() {
                           placeholder="XYZ Industries Pvt Ltd" required />
                       </div>
                       <div>
-                        <label htmlFor="proposed_slug">Preferred organization code <span className="opt">optional</span><InfoDot term="org_code" /></label>
+                        <label htmlFor="proposed_slug">Preferred organisation code <span className="opt">optional</span><InfoDot term="org_code" /></label>
                         <input id="proposed_slug" value={form.proposed_slug} onChange={set('proposed_slug')}
                           placeholder="xyz" />
                         <p className="hint">Short identifier for your workspace - your people will see it when they sign in. We suggest one from your email address.</p>
@@ -792,7 +792,7 @@ export default function SignupPage() {
                       <div><b>{form.company_name || '-'}</b>{form.sector ? ` · ${form.sector}` : ''}</div>
                       <div>{form.contact_name || '-'}{form.contact_designation ? `, ${form.contact_designation}` : ''} · {form.contact_email || '-'}</div>
                       <div>
-                        Organization code: <b>{form.proposed_slug || 'derived from your email'}</b>
+                        Organisation code: <b>{form.proposed_slug || 'derived from your email'}</b>
                         {form.employee_count ? ` · ${form.employee_count} employees` : ''}
                       </div>
                       {(form.city || form.state) && <div>{[form.city, form.state, form.pincode].filter(Boolean).join(', ')}</div>}
@@ -804,7 +804,9 @@ export default function SignupPage() {
                     <span>
                       I am authorised to register this organisation, and the details
                       above are accurate to the best of my knowledge. I understand the
-                      workspace is created only after review.
+                      workspace is created only after review. I have read the{' '}
+                      <Link to="/terms" target="_blank" rel="noopener">Terms of Use</Link> and{' '}
+                      <Link to="/privacy" target="_blank" rel="noopener">Privacy Policy</Link>.
                     </span>
                   </label>
                 </>

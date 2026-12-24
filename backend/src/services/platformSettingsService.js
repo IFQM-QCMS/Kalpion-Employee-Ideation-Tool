@@ -7,6 +7,7 @@ import { masterDb } from '../database/master.js';
 import config from '../config/index.js';
 import { getTenantPool } from '../database/tenant.js';
 import { badRequest, notFound, ApiError } from '../utils/respond.js';
+import { signToken } from '../utils/jwt.js';
 import { assertPasswordStrength } from './authService.js';
 // The same rule the tenant console applies, not a second copy of it.
 import { isValidPhone } from './userService.js';
@@ -345,10 +346,20 @@ export async function changeOwnPassword(currentAdmin, body) {
     throw badRequest('Current password is incorrect.');
   }
   const next = assertPasswordStrength(body?.new_password, { label: 'New password' });
-  await masterDb().execute('UPDATE platform_admins SET password_hash = ? WHERE id = ?', [await bcrypt.hash(next, 12), currentId]);
+  // GTM: a changed password used to leave every other session signed in for up to four hours -
+  // including the one on the device whose loss prompted the change. Every token issued before
+  // now is revoked, and this browser gets a fresh one so the act of securing the account does
+  // not also sign its owner out.
+  await masterDb().execute(
+    'UPDATE platform_admins SET password_hash = ?, session_invalidated_at = NOW() WHERE id = ?',
+    [await bcrypt.hash(next, 12), currentId]);
+  const [[stamp] = []] = await masterDb().execute(
+    'SELECT UNIX_TIMESTAMP(session_invalidated_at) AS ts FROM platform_admins WHERE id = ?', [currentId]);
+  const iat = (Number(stamp?.ts) || Math.floor(Date.now() / 1000)) + 1;
+  const token = signToken({ user: { id: `pa_${currentId}` }, platform_admin: true, iat });
 
-  logger.info(`platform: admin ${currentId} changed their password`);
-  return { success: true };
+  logger.info(`platform: admin ${currentId} changed their password; older sessions revoked`);
+  return { success: true, token };
 }
 
 /** Step one of moving your own number: prove you hold the new handset. */

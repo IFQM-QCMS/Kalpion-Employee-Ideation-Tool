@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { useLang } from '../context/LangContext';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { ideasApi, usersApi } from '../services/api';
+import { ideasApi, usersApi, errorMessage } from '../services/api';
 import { formatRole } from '../utils/helpers';
 
 // The roles STAGE_CATALOG knows about: the only ones that can hold a stage, and so the only
@@ -13,6 +14,7 @@ const ROUTABLE_ROLES = [
 
 export default function AssignReviewersModal({ ideaId, ideaCode, onClose }) {
   const { t }         = useLang();
+  const { user }      = useAuth();
   const { showToast } = useToast();
   const [query,     setQuery]     = useState('');
   const [results,   setResults]   = useState([]);
@@ -38,6 +40,8 @@ export default function AssignReviewersModal({ ideaId, ideaCode, onClose }) {
          */
         setResults((res.data.users||[])
           .filter(u => !selected.some(s=>s.id===u.id))
+          // The server refuses a committee that includes whoever is assigning it.
+          .filter(u => parseInt(u.id) !== parseInt(user?.id))
           .map(u => ({ ...u, routable: ROUTABLE_ROLES.includes(u.role) })));
       } catch {}
     }, 300);
@@ -67,7 +71,7 @@ export default function AssignReviewersModal({ ideaId, ideaCode, onClose }) {
         showToast(t('ar.assigned_ok'), 'success');
         onClose();
       } else showToast(res.data.error || t('msg.server_error'), 'danger');
-    } catch { showToast(t('msg.server_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.server_error')), 'danger'); }
     setLoading(false);
   }
 

@@ -1,10 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
-import { usersApi } from '../services/api';
-import { fmtDateTime, statusBadge, translateStatus, formatRole, canViewReports } from '../utils/helpers';
+import { usersApi, errorMessage } from '../services/api';
+import { fmtDateTime, statusBadge, translateStatus, formatRole, canViewReports, cleanComment } from '../utils/helpers';
 import Pager, { usePager } from '../components/Pager';
+import { PageHeader } from '../components/UI';
 
+const fmtCount = (n) => Number(n || 0).toLocaleString('en-IN');
 const EMPTY = { action: '', idea: '', actor: '', from: '', to: '' };
 
 export default function AuditPage() {
@@ -17,10 +19,13 @@ export default function AuditPage() {
   // What is typed, and what was last asked for - so typing does not fire a request per key.
   const [draft,   setDraft]   = useState(EMPTY);
   const [filters, setFilters] = useState(EMPTY);
+  // The server returns the trail 200 entries at a time (newest first); `page` is which 200.
+  const [page,    setPage]    = useState(1);
+  const [meta,    setMeta]    = useState({ page: 1, pages: 1, total: 0, per_page: 200 });
 
-  useEffect(() => { load(filters); }, [filters]);
+  useEffect(() => { load(filters, page); }, [filters, page]);
 
-  async function load(f) {
+  async function load(f, p = 1) {
     if (!canViewReports(user?.role)) {
       setError(t('msg.audit_restricted'));
       setLoading(false);
@@ -30,19 +35,27 @@ export default function AuditPage() {
     setError('');
     try {
       // Calendar days are the reader's; the server needs the offset to turn them into UTC.
-      const res = await usersApi.audit({ ...f, tz_offset: -new Date().getTimezoneOffset() });
+      const res = await usersApi.audit({ ...f, page: p, tz_offset: -new Date().getTimezoneOffset() });
       if (res.data.success) {
-        setRows(res.data.audit || []);
+        const list = res.data.audit || [];
+        setRows(list);
         setActions(res.data.actions || []);
+        const per = Number(res.data.per_page) || 200;
+        setMeta({
+          page: Number(res.data.page) || p,
+          pages: Math.max(1, Number(res.data.pages) || 1),
+          total: Number(res.data.total) || list.length,
+          per_page: per,
+        });
       } else setError(res.data.error || t('msg.fail_audit'));
-    } catch { setError(t('msg.fail_audit')); }
+    } catch (e) { setError(errorMessage(e, t('msg.fail_audit'))); }
     setLoading(false);
   }
 
   const active = Object.values(filters).some(Boolean);
   const set = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value }));
-  const apply = (e) => { e?.preventDefault?.(); setFilters({ ...draft }); };
-  const clear = () => { setDraft(EMPTY); setFilters(EMPTY); };
+  const apply = (e) => { e?.preventDefault?.(); setPage(1); setFilters({ ...draft }); };
+  const clear = () => { setPage(1); setDraft(EMPTY); setFilters(EMPTY); };
 
   /*
    * One idea, one line - not a flat wall of every action against every idea mixed together
@@ -82,6 +95,8 @@ export default function AuditPage() {
   const pager = usePager(groups);
 
   return (
+    <>
+    <PageHeader title={t('nav.audit')} subtitle={t('ph.audit_sub')} />
     <div className="card">
       {/* Filters: by what happened, to which idea, by whom, and when. */}
       <form onSubmit={apply} id="audit-filters"
@@ -113,7 +128,9 @@ export default function AuditPage() {
         {active && <button type="button" className="btn btn-outline btn-sm" onClick={clear}>{t('audit.filter_clear')}</button>}
         {!loading && !error && (
           <span style={{ fontSize:11.5, color:'var(--text-muted)', marginLeft:'auto' }}>
-            {t('audit.showing', { n: rows.length })}
+            {meta.pages > 1
+              ? t('ph.audit_showing_paged', { from: fmtCount((meta.page - 1) * meta.per_page + 1), to: fmtCount(Math.min(meta.page * meta.per_page, meta.total)), total: fmtCount(meta.total) })
+              : t('ph.audit_showing', { n: fmtCount(rows.length) })}
           </span>
         )}
       </form>
@@ -166,7 +183,7 @@ export default function AuditPage() {
                         <span style={{ color:'var(--subtle)',whiteSpace:'nowrap',minWidth:130 }}>{fmtDateTime(w.created_at)}</span>
                         <span className={`badge ${statusBadge(w.action)}`}>{translateStatus(w.action, t)}</span>
                         <span style={{ color:'var(--text-muted)' }}>{w.actor_name} ({formatRole(w.actor_role, t)})</span>
-                        {w.comment && <span style={{ color:'var(--text)',width:'100%' }}>{w.comment}</span>}
+                        {cleanComment(w.comment) && <span style={{ color:'var(--text)',width:'100%' }}>{cleanComment(w.comment)}</span>}
                       </div>
                     ))}
                   </div>
@@ -177,6 +194,19 @@ export default function AuditPage() {
         </div>
       )}
       <Pager {...pager} noun="ideas" />
+      {/* Older history: the next 200 entries from the server. A long-lived idea can span two
+          of these pages, so its group may continue on the next one. */}
+      {meta.pages > 1 && (
+        <div className="audit-server-pager" style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+          <div style={{ fontSize: 12, fontWeight: 650, color: 'var(--subtle)', textTransform: 'uppercase', letterSpacing: '.06em' }}>
+            {t('ph.audit_history_pages')}
+          </div>
+          <Pager page={meta.page} pages={meta.pages} total={meta.total}
+            from={(meta.page - 1) * meta.per_page + 1} to={Math.min(meta.page * meta.per_page, meta.total)}
+            setPage={(n) => { pager.reset(); setExpanded(new Set()); setPage(n); }} noun={t('ph.audit_entries')} />
+        </div>
+      )}
     </div>
+    </>
   );
 }

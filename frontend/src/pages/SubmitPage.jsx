@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
-import { ideasApi, challengesApi, uploadApi, usersApi, categoriesApi } from '../services/api';
+import { ideasApi, challengesApi, uploadApi, usersApi, categoriesApi, errorMessage } from '../services/api';
 import { translateStatus, translateImpact, translateArea } from '../utils/helpers';
 import InfoDot from '../components/InfoDot';
 import { loadOrgSettings, numSetting } from '../utils/orgSettings';
@@ -11,6 +11,18 @@ import { loadOrgSettings, numSetting } from '../utils/orgSettings';
 // What uploadService accepts. Kept in step with ALLOWED_EXT there; the server remains the
 // authority, this only saves the author from finding out after the fact.
 const ALLOWED_UPLOAD_EXT = ['pdf','png','jpg','jpeg','gif','xlsx','xls','csv','docx','doc'];
+// The file picker offers exactly the same list, so nothing the server accepts is hidden and
+// nothing it refuses is offered.
+const ACCEPT = ALLOWED_UPLOAD_EXT.map((e) => '.' + e).join(',');
+const TITLE_MAX = 255;
+const SITUATION_MIN = 20;
+// The API refuses any text field longer than this.
+const TEXT_MAX = 10000;
+// Which wizard field each attachment section belongs to.
+const SECTION_LABEL_KEYS = {
+  situation: 'form.attach_situation', solution: 'form.attach_solution',
+  support: 'form.attach_support', benefits: 'form.attach_benefits',
+};
 
 const IMPACT_LEVELS = ['Low','Medium','High','Critical'];
 const FEASIBILITY_LEVELS = ['Low','Medium','High'];
@@ -106,6 +118,11 @@ export default function SubmitPage() {
 
   // Step 6 options Anyone may mark their own idea as worth a patent check.
   const [patentable, setPatentable] = useState(false);
+  // Expected implementation date (business-case step). Sent as YYYY-MM-DD or not at all.
+  const [expectedDate, setExpectedDate] = useState('');
+  // Files already stored against this draft - loaded when a draft is reopened and refreshed
+  // after every save, so reopening a draft never looks like the attachments were lost.
+  const [existingAtt, setExistingAtt] = useState([]);
 
   // The attachment ceiling belongs to the organisation, so the note under the file box has
   // to come from their settings rather than from a fixed string.
@@ -114,6 +131,8 @@ export default function SubmitPage() {
   // both off by default, so the wizard runs four steps until an admin switches either one on.
   const [bcEnabled, setBcEnabled] = useState(false);
   const [coEnabled, setCoEnabled] = useState(false);
+  // Challenges can be switched off for the whole organisation; the API then refuses a link.
+  const [chEnabled, setChEnabled] = useState(true);
   useEffect(() => {
     let cancelled = false;
     loadOrgSettings().then((cfg) => {
@@ -121,6 +140,7 @@ export default function SubmitPage() {
       setMaxFileMb(numSetting(cfg, 'max_file_mb', 10));
       setBcEnabled(cfg.business_case_enabled === '1');
       setCoEnabled(cfg.co_suggesters_enabled === '1');
+      setChEnabled(cfg.challenges_enabled !== '0');
     });
     return () => { cancelled = true; };
   }, []);
@@ -175,6 +195,9 @@ export default function SubmitPage() {
   const [challenges,   setChallenges]   = useState([]);
 
   const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  // A second click while the first request is still in flight must not create a second idea.
+  const busyRef = useRef(false);
   const [error, setError] = useState('');
   const dupTimerRef = useRef(null);
   const searchTimers = useRef({});
@@ -211,19 +234,26 @@ export default function SubmitPage() {
       setSupport(i.support_required || '');
       setCoSuggesters((i.co_suggesters || []).map((c) => ({ id: c.id, label: c.name || c.label || `#${c.id}` })));
       setPatentable(!!Number(i.patentable_flag));
+      setExpectedDate(i.expected_implementation_date ? String(i.expected_implementation_date).slice(0, 10) : '');
+      setExistingAtt(Array.isArray(i.attachments) ? i.attachments : []);
       setChallengeId(i.challenge_id ? String(i.challenge_id) : '');
       setReturned(i.returned_at ? {
         by: i.returned_by_name || '', stage: i.returned_stage_label || i.returned_stage || '',
         reason: i.return_reason || '',
       } : null);
-    }).catch(() => showToast(t('msg.server_error'), 'danger'));
+    }).catch((e) => showToast(errorMessage(e, t('msg.server_error')), 'danger'));
     return () => { cancelled = true; };
   }, [params]);
 
   async function loadChallenges() {
     try {
       const res = await challengesApi.list();
-      if (res.data.success) setChallenges(res.data.challenges?.filter(c => c.status==='active') || []);
+      if (res.data.success) {
+        // A challenge whose deadline has passed is closed, whatever its status column says.
+        const today = new Date().toISOString().slice(0, 10);
+        setChallenges((res.data.challenges || []).filter(c => c.status === 'active'
+          && (!c.deadline || String(c.deadline).slice(0, 10) >= today)));
+      }
     } catch {}
   }
 
@@ -276,8 +306,10 @@ export default function SubmitPage() {
 
   function validateStep() {
     if (step === 1) {
-      if (!title.trim() || situation.trim().length < 20) {
-        setError(t('msg.fill_situation')); return false;
+      if (!title.trim()) { setError(t('form.err_title')); return false; }
+      if (title.trim().length > TITLE_MAX) { setError(t('form.err_title_long', { max: TITLE_MAX })); return false; }
+      if (situation.trim().length < SITUATION_MIN) {
+        setError(t('form.err_situation_min', { min: SITUATION_MIN, n: situation.trim().length })); return false;
       }
     }
     if (step === 2 && !solution.trim()) {
@@ -306,6 +338,7 @@ export default function SubmitPage() {
       investment_required:          investment,
       feasibility:                  feasibility,
       implementation_duration:      implDuration,
+      expected_implementation_date: expectedDate || '',
       time_required:                timeRequired,
       solution_tags:                solutionTags,
       benefits_expected:            benefits,
@@ -316,22 +349,49 @@ export default function SubmitPage() {
       // §14.8: always identified. Existing anonymous ideas are untouched.
       is_anonymous:       0,
       patentable_flag:    patentable,
-      challenge_id:       challengeId || null,
+      challenge_id:       (chEnabled && challengeId) || null,
     };
   }
 
+  async function refreshAttachments(ideaId) {
+    try {
+      const res = await ideasApi.get(ideaId);
+      if (res.data?.success) setExistingAtt(res.data.idea?.attachments || []);
+    } catch { /* the list is a courtesy; the files themselves are stored */ }
+  }
+
+  /** Upload the picked files and clear them from the form once stored, so they are not sent twice. */
+  async function uploadAndClear(ideaId) {
+    const failed = await uploadFiles(ideaId);
+    if (!failed.length) { setFileSit(null); setFileSol(null); setFileSup(null); setFileBen(null); }
+    return failed;
+  }
+
   async function handleSaveDraft() {
+    if (busyRef.current) return;
+    if (!title.trim()) { setError(t('form.err_title')); setStep(1); return; }
+    busyRef.current = true; setSavingDraft(true); setError('');
     const body = { ...buildPayload(), id: draftId };
     try {
       const res = await ideasApi.saveDraft(body);
       if (res.data.success) {
-        setDraftId(res.data.idea_id);
+        const id = res.data.idea_id;
+        setDraftId(id);
+        // Attachments used to be uploaded only on Submit, so a draft saved with files lost them.
+        const failed = await uploadAndClear(id);
+        if (failed.length) showToast(t('form.attach_failed', { names: failed.join(', ') }), 'warning');
+        await refreshAttachments(id);
         showToast(`${t('msg.draft_prefix')} ${res.data.idea_code}`, 'success');
+      } else {
+        showToast(res.data.error || t('msg.draft_failed'), 'danger');
       }
-    } catch { showToast(t('msg.draft_failed'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.draft_failed')), 'danger'); }
+    busyRef.current = false; setSavingDraft(false);
   }
 
   async function handleSubmit() {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setSubmitting(true);
     setError('');
     const body = { ...buildPayload(), id: draftId };
@@ -339,7 +399,6 @@ export default function SubmitPage() {
     try {
       const res = await ideasApi.submit(body);
       if (res.data.success) {
-        // Upload files
         const failedUploads = await uploadFiles(res.data.idea_id);
         if (failedUploads.length) {
           showToast(t('form.attach_failed', { names: failedUploads.join(', ') }), 'warning');
@@ -347,21 +406,30 @@ export default function SubmitPage() {
         const msg = t('msg.idea_ok', { code: res.data.idea_code });
         const pts = res.data.points_added > 0 ? ' · ' + t('msg.pts_earned', { n: res.data.points_added }) : '';
         showToast(msg + pts, 'success');
-        // The confirmation says points were earned; the chip beside the name has to agree
-        // without waiting for a reload.
+        // The chip beside the name has to agree with the points just announced.
         if (res.data.points_added > 0) refreshUser?.();
-        // Cleanup and navigation sit OUTSIDE the try.
         submitted = true;
       } else {
         setError(res.data.error || t('msg.submit_failed'));
       }
-    } catch { setError(t('msg.server_error')); }
+    } catch (e) { setError(errorMessage(e, t('msg.server_error'))); }
 
+    busyRef.current = false;
     if (submitted) {
       resetForm();
       navigate('/my-ideas');
+      return;
     }
     setSubmitting(false);
+  }
+
+  async function removeExisting(att) {
+    if (busyRef.current) return;
+    try {
+      await uploadApi.delete(att.id);
+      setExistingAtt((prev) => prev.filter((x) => x.id !== att.id));
+      showToast(t('form.attach_removed', { name: att.filename }), 'success');
+    } catch (e) { showToast(errorMessage(e, t('msg.server_error')), 'danger'); }
   }
 
   /** Returns the names of any files that did not make it, so the caller can say so. */
@@ -393,7 +461,7 @@ export default function SubmitPage() {
     // `setAnonymous(false)` used to be here, and the setter no longer exists - anonymity was
     // removed from this form under MOM §14.8 and the state went with it, but this line did
     // not.
-    setPatentable(false); setChallengeId('');
+    setPatentable(false); setChallengeId(''); setExpectedDate(''); setExistingAtt([]); setReturned(null);
     setDraftId(null); setStep(1); setError(''); setDupWarning([]);
   }
 
@@ -407,8 +475,62 @@ export default function SubmitPage() {
   };
   const stepLabels = steps.map((k) => t(STEP_LABEL_KEYS[k]));
 
+  const current = steps[step - 1];
+  const titleLen = title.length;
+  const sitLen = situation.trim().length;
+  const pendingFiles = [fileSit && ['situation', fileSit], fileSol && ['solution', fileSol],
+    fileSup && ['support', fileSup], fileBen && ['benefits', fileBen]].filter(Boolean);
+  const busy = submitting || savingDraft;
+  const todayIso = new Date().toISOString().slice(0, 10);
+
+  /** Stored files for one section, each removable while the idea is still a draft. */
+  const StoredFiles = ({ section }) => {
+    const list = existingAtt.filter((a) => (a.section || 'situation') === section);
+    if (!list.length) return null;
+    return (
+      <ul className="wz-files" aria-label={t('form.attach_saved')}>
+        {list.map((a) => (
+          <li key={a.id}>
+            <span className="wz-file-ico" aria-hidden="true">📎</span>
+            <span className="wz-file-name">{a.filename}</span>
+            <span className="wz-file-tag">{t('form.attach_saved')}</span>
+            <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
+              onClick={() => removeExisting(a)} aria-label={t('btn.remove') + ' ' + a.filename}>✕</button>
+          </li>
+        ))}
+      </ul>
+    );
+  };
+  const PickedFile = ({ file, onClear }) => file ? (
+    <ul className="wz-files">
+      <li>
+        <span className="wz-file-ico" aria-hidden="true">⬆</span>
+        <span className="wz-file-name">{file.name}</span>
+        <span className="wz-file-tag wz-file-tag-new">{t('form.attach_pending')}</span>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onClear}
+          aria-label={t('btn.remove') + ' ' + file.name}>✕</button>
+      </li>
+    </ul>
+  ) : null;
+
+  /** One labelled row of the review summary; blank answers are left out. */
+  const Row = ({ label, children }) => (
+    <div className="wz-review-row">
+      <div className="wz-review-label">{label}</div>
+      <div className="wz-review-value">{children}</div>
+    </div>
+  );
+
   return (
     <>
+      <header className="page-head">
+        <div>
+          <h1 className="page-h1">{draftId ? t('form.edit_heading') : t('form.new_heading')}</h1>
+          <p className="page-sub">{t('form.page_sub')}</p>
+        </div>
+        {draftId && <span className="badge badge-draft">{t('status.draft')}</span>}
+      </header>
+
       {/* The reviewer's request, kept in view while the author revises. */}
       {returned && (
         <div className="alert alert-warning" id="returned-banner" style={{ marginBottom: 14 }}>
@@ -424,28 +546,43 @@ export default function SubmitPage() {
         </div>
       )}
 
-      {/* Wizard Steps */}
-      <div className="wizard-steps">
-        {stepLabels.map((label, i) => (
-          <div key={i} className={`w-step${step===i+1?' active':step>i+1?' done':''}`}>
-            <div className="w-step-circle">{step > i+1 ? '✓' : i+1}</div>
-            <div className="w-step-label">{label}</div>
-          </div>
-        ))}
-      </div>
+      {/* Step bar - a finished step can be reopened directly; a later one only through Next,
+          so validation always runs. */}
+      <ol className="wizard-steps" aria-label={t('form.steps_label')}>
+        {stepLabels.map((label, i) => {
+          const n = i + 1;
+          const state = step === n ? 'active' : step > n ? 'done' : '';
+          return (
+            <li key={label} className={'w-step ' + state} aria-current={step === n ? 'step' : undefined}>
+              <button type="button" className="w-step-btn" disabled={n > step || busy}
+                onClick={() => goStep(n)}>
+                <span className="w-step-circle">{step > n ? '✓' : n}</span>
+                <span className="w-step-label">{label}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
 
-      {/* Full-width: the wizard fills the content area rather than a narrow 720px column, so long text and the two-column rows have room. */}
-      <div className="card" style={{ marginTop:20 }}>
-        {error && <div className="alert alert-danger" style={{ marginBottom:16 }}>{error}</div>}
+      <div className="card wz-card">
+        <div className="wz-card-head">
+          <div className="wz-step-count">{t('form.step_of', { n: step, total: steps.length })}</div>
+          <h2 className="wz-step-title">{stepLabels[step - 1]}</h2>
+        </div>
+
+        {error && <div className="alert alert-danger" role="alert" style={{ marginBottom:16 }}>{error}</div>}
 
         {/* Step 1: Situation */}
         {step === 1 && (
-          <div style={{ animation:'fadeInUp .25s cubic-bezier(.4,0,.2,1)' }}>
+          <div className="wz-pane">
             <div className="form-group">
-              <label>{t('form.title')}<Req /></label>
-              <input className="form-control" value={title}
+              <label htmlFor="wz-title">{t('form.title')}<Req /></label>
+              <input id="wz-title" className="form-control" value={title} maxLength={TITLE_MAX}
                 onChange={e => { setTitle(e.target.value); checkDuplicate(e.target.value); }}
-                placeholder={t('form.title_ph')} />
+                placeholder={t('form.title_ph')} aria-describedby="wz-title-count" />
+              <div id="wz-title-count" className={'wz-count' + (titleLen > TITLE_MAX - 20 ? ' warn' : '')}>
+                {titleLen}/{TITLE_MAX}
+              </div>
               {dupWarning.length > 0 && (
                 <div id="duplicate-warning" className="alert alert-warning" style={{ marginTop:6 }}>
                   ⚠ {t('form.dup_warning')}
@@ -458,50 +595,55 @@ export default function SubmitPage() {
               )}
             </div>
             <div className="form-group">
-              <label>{t('form.situation')}<Req /> <span style={{ fontWeight:400,fontSize:11,color:'var(--subtle)' }}>{t('form.min_chars')}</span></label>
-              <textarea className="form-control" rows="5" value={situation}
+              <label htmlFor="wz-situation">{t('form.situation')}<Req /> <span className="wz-hint-inline">{t('form.min_chars')}</span></label>
+              <textarea id="wz-situation" className="form-control" rows="6" maxLength={TEXT_MAX} value={situation}
                 onChange={e => setSituation(e.target.value)}
-                placeholder={t('form.situation_ph')} />
+                placeholder={t('form.situation_ph')} aria-describedby="wz-sit-count" />
+              <div id="wz-sit-count" className={'wz-count' + (sitLen >= SITUATION_MIN ? ' ok' : '')}>
+                {sitLen >= SITUATION_MIN ? '✓ ' : ''}{t('form.chars_count', { n: sitLen, min: SITUATION_MIN })}
+              </div>
             </div>
           </div>
         )}
 
         {/* Step 2: Solution & Impact */}
         {step === 2 && (
-          <div style={{ animation:'fadeInUp .25s cubic-bezier(.4,0,.2,1)' }}>
+          <div className="wz-pane">
             <div className="form-group">
-              <label>{t('form.solution')}<Req /></label>
-              <textarea className="form-control" rows="5" value={solution}
+              <label htmlFor="wz-solution">{t('form.solution')}<Req /></label>
+              <textarea id="wz-solution" className="form-control" rows="6" maxLength={TEXT_MAX} value={solution}
                 onChange={e => setSolution(e.target.value)}
                 placeholder={t('form.solution_ph')} />
             </div>
             <div className="form-row">
               <div className="form-group">
                 <label>{t('form.tangible')}<InfoDot term="tangible_benefit" /></label>
-                <textarea className="form-control" rows="3" value={tangible}
+                <textarea className="form-control" rows="3" maxLength={TEXT_MAX} value={tangible}
                   onChange={e => setTangible(e.target.value)}
                   placeholder={t('form.tangible_ph')} />
               </div>
               <div className="form-group">
                 <label>{t('form.intangible')}<InfoDot term="intangible_benefit" /></label>
-                <textarea className="form-control" rows="3" value={intangible}
+                <textarea className="form-control" rows="3" maxLength={TEXT_MAX} value={intangible}
                   onChange={e => setIntangible(e.target.value)}
                   placeholder={t('form.intangible_ph')} />
               </div>
             </div>
             <div className="form-group">
-              <label>{t('form.impact_areas')}</label>
-              <div style={{ display:'flex',flexWrap:'wrap',gap:8,marginTop:4 }}>
+              <label id="wz-cat-label">{t('form.impact_areas')}</label>
+              <div className="impact-grid" role="group" aria-labelledby="wz-cat-label" style={{ marginTop:4 }}>
                 {categories.map(a => (
-                  <div key={a} className={`impact-chip${impactAreas.includes(a)?' selected':''}`}
-                    data-val={a} onClick={() => toggleImpact(a)}>{translateArea(a, t)}</div>
+                  <button type="button" key={a} className={`impact-chip${impactAreas.includes(a)?' selected':''}`}
+                    aria-pressed={impactAreas.includes(a)} data-val={a} onClick={() => toggleImpact(a)}>
+                    {translateArea(a, t)}
+                  </button>
                 ))}
               </div>
-              <div style={{ fontSize:11,color:'var(--subtle)',marginTop:6 }}>{t('form.impact_areas_hint')}</div>
+              <div className="hint" style={{ marginTop:6 }}>{t('form.impact_areas_hint')}</div>
             </div>
             <div className="form-group">
-              <label>{t('form.impact_level')}<InfoDot term="impact_level" /></label>
-              <select className="form-control" value={impactLevel} onChange={e => setImpactLevel(e.target.value)}>
+              <label htmlFor="wz-impact">{t('form.impact_level')}<InfoDot term="impact_level" /></label>
+              <select id="wz-impact" className="form-control" value={impactLevel} onChange={e => setImpactLevel(e.target.value)}>
                 {IMPACT_LEVELS.map(l => <option key={l} value={l}>{translateImpact(l, t)}</option>)}
               </select>
             </div>
@@ -509,26 +651,23 @@ export default function SubmitPage() {
         )}
 
         {/* Business Case - only when this organisation still asks for it */}
-        {steps[step-1] === 'business_case' && (
-          <div style={{ animation:'fadeInUp .25s cubic-bezier(.4,0,.2,1)' }}>
-            <div style={{ marginBottom:4,fontSize:13,fontWeight:600,color:'var(--heading)' }}>{t('form.bc_heading')}</div>
-            <div style={{ marginBottom:16,fontSize:12,color:'var(--subtle)' }}>{t('form.bc_hint')}</div>
+        {current === 'business_case' && (
+          <div className="wz-pane">
+            <div style={{ marginBottom:16,fontSize:12.5,color:'var(--subtle)' }}>{t('form.bc_hint')}</div>
 
             <div className="form-row">
               <div className="form-group">
-                <label>{t('form.investment')} <span style={{ fontWeight:400,fontSize:11,color:'var(--subtle)' }}>(₹ INR)</span></label>
-                {/* Amounts are in INR by default - a fixed ₹ adornment sits in front of the field so the currency is never ambiguous. */}
-                <div style={{ display:'flex',alignItems:'stretch' }}>
-                  <span style={{ display:'inline-flex',alignItems:'center',padding:'0 12px',background:'var(--panel-bg)',border:'1px solid var(--border)',borderRight:'none',borderRadius:'6px 0 0 6px',fontWeight:600,color:'var(--heading)' }}>₹</span>
-                  <input className="form-control" style={{ borderRadius:'0 6px 6px 0' }} value={investment} maxLength={255} inputMode="decimal"
+                <label>{t('form.investment')} <span className="wz-hint-inline">(₹ INR)</span></label>
+                <div className="input-affix">
+                  <span className="input-affix-label">₹</span>
+                  <input className="form-control" value={investment} maxLength={255} inputMode="decimal"
                     onChange={e => setInvestment(e.target.value)}
                     placeholder={t('form.investment_ph')} />
                 </div>
-                <div style={{ fontSize:11,color:'var(--subtle)',marginTop:4 }}>{t('form.amount_inr')}</div>
+                <div className="hint" style={{ marginTop:4 }}>{t('form.amount_inr')}</div>
               </div>
               <div className="form-group">
                 <label>{t('form.feasibility')}<InfoDot term="feasibility" /></label>
-                {/* §14.5 - colour-coded. Buttons rather than a <select> so the red/amber/green reads at a glance instead of hiding inside a closed dropdown. */}
                 <div style={{ display:'flex',gap:8,flexWrap:'wrap' }}>
                   {FEASIBILITY_LEVELS.map(l => {
                     const on = feasibility === l;
@@ -550,17 +689,22 @@ export default function SubmitPage() {
               </div>
             </div>
 
-            {/* §14.5 - Time Required. Three fixed bands, not free text: the point of the item is that these are comparable across ideas. */}
-            <div className="form-group">
-              <label>{t('form.time_required')}<InfoDot term="time_required" /></label>
-              <select className="form-control" value={timeRequired}
-                onChange={e => setTimeRequired(e.target.value)}>
-                <option value="">{t('form.time_none')}</option>
-                {TIME_REQUIRED.map(([v, k]) => <option key={v} value={v}>{t(k)}</option>)}
-              </select>
+            <div className="form-row">
+              <div className="form-group">
+                <label htmlFor="wz-time">{t('form.time_required')}<InfoDot term="time_required" /></label>
+                <select id="wz-time" className="form-control" value={timeRequired}
+                  onChange={e => setTimeRequired(e.target.value)}>
+                  <option value="">{t('form.time_none')}</option>
+                  {TIME_REQUIRED.map(([v, k]) => <option key={v} value={v}>{t(k)}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label htmlFor="wz-date">{t('form.expected_date')}</label>
+                <input id="wz-date" type="date" className="form-control" value={expectedDate} min={todayIso}
+                  onChange={e => setExpectedDate(e.target.value)} />
+              </div>
             </div>
 
-            {/* §14.6 - solution category tags. */}
             <div className="form-group">
               <label>{t('form.solution_tags')}<InfoDot term="solution_tags" /></label>
               <div style={{ display:'flex',gap:8,flexWrap:'wrap',marginTop:4 }}>
@@ -568,19 +712,15 @@ export default function SubmitPage() {
                   const on = solutionTags.includes(v);
                   return (
                     <button key={v} type="button"
+                      className={`impact-chip${on ? ' selected' : ''}`}
                       onClick={() => setSolutionTags(prev => on ? prev.filter(x=>x!==v) : [...prev, v])}
-                      aria-pressed={on}
-                      style={{ padding:'7px 13px',borderRadius:999,cursor:'pointer',fontSize:12.5,
-                        fontWeight:on?700:600,
-                        background:on?'var(--primary-light)':'var(--surface)',
-                        color:on?'var(--primary)':'var(--text-muted)',
-                        border:`1.5px solid ${on?'var(--primary)':'var(--border)'}` }}>
+                      aria-pressed={on}>
                       {t(k)}
                     </button>
                   );
                 })}
               </div>
-              <div style={{ fontSize:11,color:'var(--subtle)',marginTop:6 }}>{t('form.solution_tags_hint')}</div>
+              <div className="hint" style={{ marginTop:6 }}>{t('form.solution_tags_hint')}</div>
             </div>
 
             <div className="form-group">
@@ -592,53 +732,54 @@ export default function SubmitPage() {
 
             <div className="form-group">
               <label>{t('form.benefits')}</label>
-              <textarea className="form-control" rows="3" value={benefits}
+              <textarea className="form-control" rows="3" maxLength={TEXT_MAX} value={benefits}
                 onChange={e => setBenefits(e.target.value)}
                 placeholder={t('form.benefits_ph')} />
-              {/* Supporting document for the expected benefits (a costing sheet, projection, before/after data) attaches under this field. */}
               <label style={{ marginTop:10,display:'block' }}>{t('form.attach_benefits')}</label>
-              <input type="file" className="form-control" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
-                onChange={e => setFileBen(e.target.files[0]||null)} />
-              {fileBen && <div style={{ fontSize:12,color:'var(--subtle)',marginTop:4 }}>{fileBen.name}</div>}
+              <input type="file" className="form-control" accept={ACCEPT}
+                onChange={pickFile(setFileBen)} />
+              <PickedFile file={fileBen} onClear={() => setFileBen(null)} />
+              <StoredFiles section="benefits" />
             </div>
             <div className="form-group">
               <label>{t('form.support')}</label>
-              <textarea className="form-control" rows="3" value={support}
+              <textarea className="form-control" rows="3" maxLength={TEXT_MAX} value={support}
                 onChange={e => setSupport(e.target.value)}
                 placeholder={t('form.support_ph')} />
-              {/* Documents backing up the requested support (a quote, spec, approval note) attach right here, under the field they relate to. */}
               <label style={{ marginTop:10,display:'block' }}>{t('form.attach_support')}</label>
-              <input type="file" className="form-control" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+              <input type="file" className="form-control" accept={ACCEPT}
                 onChange={pickFile(setFileSup)} />
-              {fileSup && <div style={{ fontSize:12,color:'var(--subtle)',marginTop:4 }}>{fileSup.name}</div>}
-              <div style={{ fontSize:11,color:'var(--subtle)',marginTop:4 }}>{t('form.attach_note', { mb: maxFileMb })}</div>
+              <PickedFile file={fileSup} onClear={() => setFileSup(null)} />
+              <StoredFiles section="support" />
+              <div className="hint" style={{ marginTop:4 }}>{t('form.attach_note', { mb: maxFileMb })}</div>
             </div>
           </div>
         )}
 
         {/* Attachments */}
-        {steps[step-1] === 'attachments' && (
-          <div style={{ animation:'fadeInUp .25s cubic-bezier(.4,0,.2,1)' }}>
+        {current === 'attachments' && (
+          <div className="wz-pane">
             <div className="form-group">
               <label>{t('form.attach_situation')}</label>
-              <input type="file" className="form-control" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+              <input type="file" className="form-control" accept={ACCEPT}
                 onChange={pickFile(setFileSit)} />
-              {fileSit && <div style={{ fontSize:12,color:'var(--subtle)',marginTop:4 }}>{fileSit.name}</div>}
+              <PickedFile file={fileSit} onClear={() => setFileSit(null)} />
+              <StoredFiles section="situation" />
             </div>
             <div className="form-group">
               <label>{t('form.attach_solution')}</label>
-              <input type="file" className="form-control" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+              <input type="file" className="form-control" accept={ACCEPT}
                 onChange={pickFile(setFileSol)} />
-              {fileSol && <div style={{ fontSize:12,color:'var(--subtle)',marginTop:4 }}>{fileSol.name}</div>}
+              <PickedFile file={fileSol} onClear={() => setFileSol(null)} />
+              <StoredFiles section="solution" />
             </div>
-            <div style={{ fontSize:12,color:'var(--subtle)' }}>{t('form.attach_note', { mb: maxFileMb })}</div>
+            <div className="hint">{t('form.attach_note', { mb: maxFileMb })} · {ALLOWED_UPLOAD_EXT.join(', ').toUpperCase()}</div>
           </div>
         )}
 
-        {/* Co-Suggesters - add as many colleagues as you like, only when this organisation
-            still asks for it */}
-        {steps[step-1] === 'co_suggesters' && (
-          <div style={{ animation:'fadeInUp .25s cubic-bezier(.4,0,.2,1)' }}>
+        {/* Co-Suggesters - only when this organisation still asks for it */}
+        {current === 'co_suggesters' && (
+          <div className="wz-pane">
             <div className="form-group">
               <label>{t('form.co_suggesters')}<InfoDot term="co_suggesters" /></label>
               <div className="pos-rel">
@@ -646,16 +787,18 @@ export default function SubmitPage() {
                   onChange={e => { setCoQuery(e.target.value); searchCoSuggesters(e.target.value); }}
                   placeholder={t('form.co_search_ph')} />
                 {coResults.length > 0 && (
-                  <div className="user-search-results" style={{ display:'block' }}>
+                  <div className="user-search-results" style={{ display:'block' }} role="listbox">
                     {coResults.map(u => (
-                      <div key={u.id} className="uitem" onClick={() => addCoSuggester(u)}>
+                      <button type="button" key={u.id} className="uitem" role="option" aria-selected="false"
+                        style={{ display:'block',width:'100%',textAlign:'left',border:'none',background:'none',font:'inherit' }}
+                        onClick={() => addCoSuggester(u)}>
                         {u.name} · {u.employee_id} · {u.department||'-'}
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
               </div>
-              <div style={{ fontSize:11,color:'var(--subtle)',marginTop:4 }}>{t('form.co_hint')}</div>
+              <div className="hint" style={{ marginTop:4 }}>{t('form.co_hint')}</div>
             </div>
 
             {coSuggesters.length > 0 && (
@@ -674,67 +817,101 @@ export default function SubmitPage() {
         )}
 
         {/* Review & Submit */}
-        {steps[step-1] === 'review' && (
-          <div style={{ animation:'fadeInUp .25s cubic-bezier(.4,0,.2,1)' }}>
-            <div style={{ marginBottom:16,fontSize:13,fontWeight:600,color:'var(--heading)' }}>{t('form.review_heading')}</div>
+        {current === 'review' && (
+          <div className="wz-pane">
+            <p style={{ margin:'0 0 16px',fontSize:13,color:'var(--text-muted)' }}>{t('form.review_heading')}</p>
 
-            <div className="form-group">
-              <label>{t('preview.title_label')}</label>
-              <div className="form-control" style={{ background:'var(--panel-bg)' }}>{title}</div>
-            </div>
-            <div className="form-group">
-              <label>{t('preview.situation')}</label>
-              <div className="form-control" style={{ background:'var(--panel-bg)',height:'auto',minHeight:60 }}>{situation}</div>
-            </div>
-            <div className="form-group">
-              <label>{t('preview.solution')}</label>
-              <div className="form-control" style={{ background:'var(--panel-bg)',height:'auto',minHeight:60 }}>{solution}</div>
-            </div>
-            <div className="form-row">
-              <div>
-                <label>{t('preview.impact_areas')}</label>
-                <div className="form-control" style={{ background:'var(--panel-bg)' }}>
-                  {impactAreas.map(a => translateArea(a, t)).join(', ') || t('preview.none_selected')}
-                </div>
+            <section className="wz-review-section">
+              <div className="wz-review-head">
+                <h3>{t('wizard.step1')}</h3>
+                <button type="button" className="link" onClick={() => goStep(1)}>{t('btn.edit')}</button>
               </div>
-              <div>
-                <label>{t('preview.impact_level')}</label>
-                <div className="form-control" style={{ background:'var(--panel-bg)' }}>{translateImpact(impactLevel, t)}</div>
+              <Row label={t('preview.title_label')}><strong>{title}</strong></Row>
+              <Row label={t('preview.situation')}><span style={{ whiteSpace:'pre-wrap' }}>{situation}</span></Row>
+            </section>
+
+            <section className="wz-review-section">
+              <div className="wz-review-head">
+                <h3>{t('wizard.step2')}</h3>
+                <button type="button" className="link" onClick={() => goStep(2)}>{t('btn.edit')}</button>
               </div>
-            </div>
-            {/* Business case - only the answers that were actually given, so a lightly-filled form does not review as a wall of blanks. */}
-            {[[t('form.investment'), investment ? `₹ ${investment}` : ''],
-              [t('form.feasibility'), feasibility ? translateImpact(feasibility, t) : ''],
-              [t('form.time_required'), timeRequired ? t(TIME_REQUIRED.find(([v]) => v === timeRequired)?.[1] || '') : ''],
-              [t('form.solution_tags'), solutionTags.map(v => t(SOLUTION_TAGS.find(([k]) => k === v)?.[1] || v)).join(', ')],
-              [t('form.impl_time'), implDuration],
-              [t('form.benefits'), benefits],
-              [t('form.support'), support],
-            ].filter(([, v]) => v).map(([label, v]) => (
-              <div className="form-group" key={label}>
-                <label>{label}</label>
-                <div className="form-control" style={{ background:'var(--panel-bg)',height:'auto',minHeight:38 }}>{v}</div>
+              <Row label={t('preview.solution')}><span style={{ whiteSpace:'pre-wrap' }}>{solution}</span></Row>
+              {tangible && <Row label={t('form.tangible')}>{tangible}</Row>}
+              {intangible && <Row label={t('form.intangible')}>{intangible}</Row>}
+              <Row label={t('preview.impact_areas')}>
+                {impactAreas.length
+                  ? impactAreas.map(a => <span key={a} className="tag">{translateArea(a, t)}</span>)
+                  : <span style={{ color:'var(--subtle)' }}>{t('preview.none_selected')}</span>}
+              </Row>
+              <Row label={t('preview.impact_level')}>{translateImpact(impactLevel, t)}</Row>
+            </section>
+
+            {bcEnabled && (() => {
+              const rows = [[t('form.investment'), investment ? `₹ ${investment}` : ''],
+                [t('form.feasibility'), feasibility ? translateImpact(feasibility, t) : ''],
+                [t('form.time_required'), timeRequired ? t(TIME_REQUIRED.find(([v]) => v === timeRequired)?.[1] || '') : ''],
+                [t('form.expected_date'), expectedDate ? expectedDate.split('-').reverse().join('-') : ''],
+                [t('form.solution_tags'), solutionTags.map(v => t(SOLUTION_TAGS.find(([k]) => k === v)?.[1] || v)).join(', ')],
+                [t('form.impl_time'), implDuration],
+                [t('form.benefits'), benefits],
+                [t('form.support'), support],
+              ].filter(([, v]) => v);
+              return (
+                <section className="wz-review-section">
+                  <div className="wz-review-head">
+                    <h3>{t('wizard.business')}</h3>
+                    <button type="button" className="link" onClick={() => goStep(steps.indexOf('business_case') + 1)}>{t('btn.edit')}</button>
+                  </div>
+                  {rows.length
+                    ? rows.map(([label, v]) => <Row key={label} label={label}>{v}</Row>)
+                    : <div className="hint">{t('form.bc_empty')}</div>}
+                </section>
+              );
+            })()}
+
+            <section className="wz-review-section">
+              <div className="wz-review-head">
+                <h3>{t('wizard.step3')}</h3>
+                <button type="button" className="link" onClick={() => goStep(steps.indexOf('attachments') + 1)}>{t('btn.edit')}</button>
               </div>
-            ))}
+              {existingAtt.length === 0 && pendingFiles.length === 0
+                ? <div className="hint">{t('detail.no_attachments')}</div>
+                : (
+                  <ul className="wz-files">
+                    {existingAtt.map(a => (
+                      <li key={'s' + a.id}>
+                        <span className="wz-file-ico" aria-hidden="true">📎</span>
+                        <span className="wz-file-name">{a.filename}</span>
+                        <span className="wz-file-tag">{t(SECTION_LABEL_KEYS[a.section] || 'form.attach_situation')}</span>
+                      </li>
+                    ))}
+                    {pendingFiles.map(([sec, f]) => (
+                      <li key={'p' + sec}>
+                        <span className="wz-file-ico" aria-hidden="true">⬆</span>
+                        <span className="wz-file-name">{f.name}</span>
+                        <span className="wz-file-tag wz-file-tag-new">{t('form.attach_pending')}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+            </section>
 
             {coSuggesters.length > 0 && (
-              <div className="form-group">
-                <label>{t('preview.co_suggesters')}</label>
-                <div className="form-control" style={{ background:'var(--panel-bg)' }}>{coSuggesters.map(c => c.label).join(', ')}</div>
-              </div>
+              <section className="wz-review-section">
+                <div className="wz-review-head"><h3>{t('preview.co_suggesters')}</h3></div>
+                <div>{coSuggesters.map(c => <span key={c.id} className="tag">{c.label}</span>)}</div>
+              </section>
             )}
 
-            <div className="form-row" style={{ marginTop:16,gap:20 }}>
-              {challenges.length > 0 && (
-                <div className="form-group">
-                  <label>{t('form.challenge')}</label>
-                  <select className="form-control" id="idea-challenge" value={challengeId} onChange={e => setChallengeId(e.target.value)}>
-                    <option value="">{t('form.no_challenge')}</option>
-                    {challenges.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
-                  </select>
-                </div>
-              )}
-            </div>
+            {chEnabled && challenges.length > 0 && (
+              <div className="form-group" style={{ marginTop:16, maxWidth:480 }}>
+                <label htmlFor="idea-challenge">{t('form.challenge')}</label>
+                <select className="form-control" id="idea-challenge" value={challengeId} onChange={e => setChallengeId(e.target.value)}>
+                  <option value="">{t('form.no_challenge')}</option>
+                  {challenges.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}
+                </select>
+              </div>
+            )}
 
             <div className="form-group" style={{ marginTop:4 }}>
               <label style={{ display:'flex',alignItems:'flex-start',gap:9,cursor:'pointer',fontWeight:500 }}>
@@ -750,37 +927,31 @@ export default function SubmitPage() {
                 </span>
               </label>
             </div>
-
-            {/* MOM §14.8 - "Submit Idea Anonymously" is gone. */}
-
-            <div id="wizard-submit-row" style={{ display:'flex',gap:10,marginTop:24 }}>
-              <button className="btn btn-success" disabled={submitting} onClick={handleSubmit}>
-                {submitting ? t('msg.loading') : t('form.submit_idea')}
-              </button>
-              <button className="btn btn-outline" disabled={submitting} onClick={handleSaveDraft}>
-                {t('form.save_draft')}
-              </button>
-            </div>
           </div>
         )}
 
-        {/* Navigation */}
-        {step < steps.length && (
-          <div id="wizard-nav" style={{ display:'flex',justifyContent:'space-between',marginTop:24 }}>
-            <button className="btn btn-outline" style={{ visibility:step>1?'visible':'hidden' }} onClick={() => goStep(step-1)}>
-              ← {t('btn.back')}
+        {/* One footer for every step: Back on the left, Save draft + the forward action on the right. */}
+        <div className="wizard-footer wz-footer">
+          <button type="button" className="btn btn-outline" style={{ visibility: step > 1 ? 'visible' : 'hidden' }}
+            disabled={busy} onClick={() => goStep(step - 1)}>
+            ← {t('btn.back')}
+          </button>
+          <div style={{ display:'flex',gap:10,flexWrap:'wrap',justifyContent:'flex-end' }}>
+            <button type="button" className="btn btn-ghost" disabled={busy || !title.trim()} onClick={handleSaveDraft}>
+              {savingDraft ? t('msg.loading') : t('form.save_draft')}
             </button>
-            <button className="btn btn-primary" onClick={() => goStep(step+1)}>
-              {step === steps.length - 1 ? t('btn.review') : t('btn.next')} →
-            </button>
+            {step < steps.length
+              ? (
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={() => goStep(step + 1)}>
+                  {step === steps.length - 1 ? t('btn.review') : t('btn.next')} →
+                </button>
+              ) : (
+                <button type="button" className="btn btn-success" id="wizard-submit" disabled={busy} onClick={handleSubmit}>
+                  {submitting ? t('msg.loading') : t('form.submit_idea')}
+                </button>
+              )}
           </div>
-        )}
-
-        {step === steps.length && (
-          <div style={{ marginTop:12 }}>
-            <button className="btn btn-outline btn-sm" onClick={() => goStep(step-1)}>← {t('btn.back')}</button>
-          </div>
-        )}
+        </div>
       </div>
     </>
   );

@@ -2,13 +2,14 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { votesApi, exportApi } from '../services/api';
+import { votesApi, exportApi, errorMessage } from '../services/api';
 import { statusBadge, impactBadge, scoreBadgeClass, translateStatus, translateImpact, fmtDateTime } from '../utils/helpers';
 import IdeaDetailModal from '../components/IdeaDetailModal';
 import ScreenGuard from '../components/ScreenGuard';
 import QcBadge from '../components/QcBadge';
 import VoteWidget from '../components/VoteWidget';
 import Pager, { usePager } from '../components/Pager';
+import { PageHeader } from '../components/UI';
 
 export default function BoardPage() {
   const { user }      = useAuth();
@@ -30,7 +31,7 @@ export default function BoardPage() {
       const res = await votesApi.board({ sort });
       if (res.data.success) setIdeas(res.data.ideas || []);
       else setError(res.data.error || t('board.load_failed'));
-    } catch { setError(t('board.load_failed')); }
+    } catch (e) { setError(errorMessage(e, t('board.load_failed'))); }
     setLoading(false);
   }
 
@@ -40,9 +41,7 @@ export default function BoardPage() {
   async function downloadGist(idea) {
     try {
       await exportApi.ideaPdf(idea.id, idea.idea_code);
-    } catch {
-      showToast(t('msg.network_error'), 'danger');
-    }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   async function castVote(ideaId, voteType) {
@@ -102,6 +101,7 @@ export default function BoardPage() {
 
   return (
     <ScreenGuard>
+      <PageHeader title={t('nav.board')} subtitle={t('ph.board_sub')} />
       <div className="filter-bar">
         <select className="form-control" value={sort} onChange={e => setSort(e.target.value)} style={{ width:180 }}>
           <option value="votes">{t('board.sort_votes')}</option>

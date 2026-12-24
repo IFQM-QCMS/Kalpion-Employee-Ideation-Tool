@@ -4,7 +4,9 @@ import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
 import { platformApi, saveBlob } from '../services/api';
-import { Donut, Legend, colorAt, STATUS_COLORS } from '../components/Charts';
+import { ChartCard, Donut, Legend, BarList, STATUS_COLORS, fmtNum } from '../components/Charts';
+import { PageHeader, StatTile } from '../components/UI';
+import { fmtDate } from '../utils/helpers';
 import InfoDot from '../components/InfoDot';
 
 // Platform Organizations (tenant management).
@@ -14,13 +16,6 @@ const STATUS_STYLE = {
   pending:   { background:'var(--warning-light)', color:'var(--warning)' },
 };
 
-const KPI_ICONS = {
-  orgs:      <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>,
-  active:    <><circle cx="12" cy="12" r="9"/><polyline points="8 12 11 15 16 9"/></>,
-  suspended: <><circle cx="12" cy="12" r="9"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></>,
-  users:     <><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/></>,
-  ideas:     <path d="M9 21h6M12 3a6 6 0 016 6c0 2.2-1.1 3.8-2.5 5L15 16H9l-.5-2C7 12.8 6 11.2 6 9a6 6 0 016-6z"/>,
-};
 
 /*
  * How an organisation is behaving, as distinct from what an operator did to it. `inactive`
@@ -74,6 +69,9 @@ export default function PlatformDashPage() {
   const [activity, setActivity] = useState('');
   const [menuFor, setMenuFor] = useState(null);
   const [busy,    setBusy]    = useState(false);
+  // Putting an organisation on hold signs every one of its users out at once, so it is
+  // confirmed first rather than done on a single click from a menu.
+  const [confirmHold, setConfirmHold] = useState(null);
 
   useEffect(() => { load(); }, []);
 
@@ -98,8 +96,11 @@ export default function PlatformDashPage() {
     setLoading(false);
   }
 
-  async function toggleStatus(ten) {
-    setBusy(true); setMenuFor(null);
+  async function toggleStatus(ten, confirmed = false) {
+    setMenuFor(null);
+    if (ten.status === 'active' && !confirmed) { setConfirmHold(ten); return; }
+    setConfirmHold(null);
+    setBusy(true);
     const next = ten.status === 'active' ? 'suspended' : 'active';
     try {
       const res = await platformApi.updateTenant(ten.id, { status: next });
@@ -143,7 +144,6 @@ export default function PlatformDashPage() {
     .sort((a, b) => (b.idea_count || 0) - (a.idea_count || 0))
     .slice(0, 6)
     .filter((o) => (o.idea_count || 0) > 0);
-  const maxIdeas = Math.max(...topByIdeas.map((o) => o.idea_count || 0), 1);
 
   // Client-side CSV: this data is already in the browser, so exporting it needs no endpoint.
   function exportCsv() {
@@ -153,87 +153,43 @@ export default function PlatformDashPage() {
     saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'ifqm-organisations.csv');
   }
 
-  const kpis = [
-    ['orgs',      t('pa.kpi_total_orgs'), counts.total,     'var(--primary)', 'var(--primary-light)'],
-    ['active',    t('pa.active_orgs'),    counts.active,    'var(--success)', 'var(--success-light)'],
-    ['suspended', t('pa.kpi_suspended'),  counts.suspended, 'var(--danger)',  'var(--danger-light)'],
-    ['users',     t('pa.total_users'),    counts.users,     'var(--info)',    'var(--info-light)'],
-    ['ideas',     t('pa.ideas_submitted'), counts.ideas,    'var(--warning)', 'var(--warning-light)'],
-    // §12.8 - the drill-down the MOM named: Organisations Ideas Implemented, then §12.5's OctaQube
-    // figure as the business-value endpoint of that path.
-    ['ideas',     t('pa.kpi_implemented'), totals.implemented, 'var(--primary)', 'var(--primary-light)'],
-    ['ideas',     t('pa.qcms_pushed'),     totals.qcms_pushed, 'var(--info)',    'var(--info-light)'],
-    // Inactivity is reported, never acted upon. Nothing is suspended because of it; it is here
-    // so the platform team can pick up the phone.
-    ['orgs',      t('pa.kpi_inactive'),    counts.inactive,    'var(--warning)', 'var(--warning-light)'],
-    ['orgs',      t('pa.kpi_never_login'), counts.never,       'var(--danger)',  'var(--danger-light)'],
-  ];
-
   return (
-    <>
-      <div style={{ display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:16,flexWrap:'wrap',marginBottom:20 }}>
-        <div>
-          <h1 style={{ fontSize:26,fontWeight:800,color:'var(--heading)',margin:0,letterSpacing:'-.5px' }}>
-            {t('pa.tenant_mgmt')}
-          </h1>
-          <div style={{ fontSize:13,color:'var(--subtle)',marginTop:4 }}>{t('pa.tenant_mgmt_sub')}</div>
-        </div>
-        {/* The platform-admin manual - the vendor console, which nobody inside a customer organisation should ever be handed. */}
+    <div className="page-enter">
+      <PageHeader title={t('pa.tenant_mgmt')} subtitle={t('pa.tenant_mgmt_sub')}
+        actions={<button className="btn btn-primary" onClick={() => setShowCreate(true)}>{t('pa.new_org')}</button>} />
+
+      <div className="stat-grid" id="pa-kpi-strip">
+        <StatTile icon="building" tone="primary" label={t('pa.kpi_total_orgs')} value={fmtNum(counts.total)} />
+        <StatTile icon="check" tone="success" label={t('pa.active_orgs')} value={fmtNum(counts.active)} />
+        <StatTile icon="pause" tone="danger" label={t('pa.kpi_suspended')} value={fmtNum(counts.suspended)} />
+        <StatTile icon="users" tone="info" label={t('pa.total_users')} value={fmtNum(counts.users)} />
+        <StatTile icon="bulb" tone="warning" label={t('pa.ideas_submitted')} value={fmtNum(counts.ideas)} />
+        <StatTile icon="star" tone="accent" label={t('pa.kpi_implemented')} value={fmtNum(totals.implemented)} />
+        <StatTile icon="send" tone="info" label={t('pa.qcms_pushed')} value={fmtNum(totals.qcms_pushed)} />
+        {/* Inactivity is reported, never acted upon - it is here so the platform team can pick up the phone. */}
+        <StatTile icon="clock" tone="warning" label={t('pa.kpi_inactive')} value={fmtNum(counts.inactive)} />
+        <StatTile icon="alert" tone="danger" label={t('pa.kpi_never_login')} value={fmtNum(counts.never)} />
       </div>
 
-      {/* KPI strip */}
-      <div className="kpi-grid" id="pa-kpi-strip">
-        {kpis.map(([icon, label, val, color, bg]) => (
-          <div key={label} className="card kpi-card" style={{ '--kpi-accent':color, borderTop: `3px solid ${color}`, position: 'relative' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-              <div className="kpi-icon" style={{ background:bg, color, borderRadius: 8, padding: 6 }}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="20" height="20">
-                  {KPI_ICONS[icon]}
-                </svg>
-              </div>
-            </div>
-            <div className="kpi-body">
-              <div className="kpi-val" style={{ color, fontSize: 26, fontWeight: 800, letterSpacing: '-.5px' }}>{val}</div>
-              <div className="kpi-label" style={{ fontWeight: 650, fontSize: 12.5 }}>{label}</div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* Analytics charts */}
       {!loading && !error && tenants.length > 0 && (
-        <div className="pd-split" style={{ display:'grid',gridTemplateColumns:'minmax(280px,360px) 1fr',gap:18,marginTop:18 }}>
-          <div className="card" style={{ boxShadow: 'var(--shadow-sm)' }}>
-            <div style={{ display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:14 }}>
-              <div style={{ fontWeight:750,fontSize:14,color:'var(--heading)' }}>{t('pa.chart_status')}</div>
-              <span style={{ fontSize:11,color:'var(--subtle)',fontWeight:600 }}>{counts.total} Tenants</span>
+        <div className="viz-grid">
+          <ChartCard title={t('pa.chart_status')} subtitle={t('pa.chart_status_sub')}
+            figure={fmtNum(counts.total)} figureLabel={t('nav.organisations')}
+            tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+            table={{ columns: [t('table.status'), t('nav.organisations')], rows: statusDonut.map((d) => [d.label, fmtNum(d.value)]) }}>
+            <div className="viz-donut-row">
+              <Donut size={160} data={statusDonut} centerValue={fmtNum(counts.total)} centerLabel={t('nav.organisations')} ariaLabel={t('pa.chart_status')} />
+              <div style={{ flex: 1, minWidth: 150 }}><Legend items={statusDonut} /></div>
             </div>
-            <div style={{ display:'flex',alignItems:'center',gap:18,flexWrap:'wrap',padding:'10px 0' }}>
-              {/* No centre label. "Total Organizations" is far wider than the hole it sat in, so it ran out across the ring and off both sides of it. */}
-              <Donut size={150} thickness={24} data={statusDonut} centerValue={counts.total} />
-              <div style={{ flex:1,minWidth:120 }}><Legend items={statusDonut} /></div>
-            </div>
-          </div>
-          <div className="card" style={{ boxShadow: 'var(--shadow-sm)' }}>
-            <div style={{ display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:14 }}>
-              <div style={{ fontWeight:750,fontSize:14,color:'var(--heading)' }}>{t('pa.chart_ideas_by_org')}</div>
-              <span style={{ fontSize:11,color:'var(--primary)',fontWeight:700 }}>{t('pa.top_orgs_volume')}</span>
-            </div>
-            <div className="bar-chart">
-              {topByIdeas.length
-                ? topByIdeas.map((o, i) => (
-                  <div className="bar-row" key={o.id} style={{ marginBottom: 10 }}>
-                    <span className="bar-label" title={o.name} style={{ fontWeight: 600 }}>{o.name}</span>
-                    <div className="bar-track" style={{ height: 8, borderRadius: 999 }}>
-                      <div className="bar-fill" style={{ width:`${Math.round((o.idea_count||0)/maxIdeas*100)}%`,height:'100%',borderRadius:999,background:`linear-gradient(90deg,${colorAt(i)}cc,${colorAt(i)})` }}></div>
-                    </div>
-                    <span className="bar-val" style={{ fontWeight: 700 }}>{o.idea_count||0}</span>
-                  </div>
-                ))
-                : <div className="empty-state">{t('pa.no_activity')}</div>
-              }
-            </div>
-          </div>
+          </ChartCard>
+          <ChartCard title={t('pa.chart_ideas_by_org')} subtitle={t('pa.top_orgs_volume')}
+            tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+            table={{ columns: [t('pa.col_company'), t('pa.col_ideas'), t('pa.col_users')], rows: topByIdeas.map((o) => [o.name, fmtNum(o.idea_count || 0), fmtNum(o.user_count || 0)]) }}>
+            {topByIdeas.length
+              ? <BarList data={topByIdeas.map((o) => ({ label: o.name, value: o.idea_count || 0, sub: `${fmtNum(o.user_count || 0)} ${t('pa.col_users').toLowerCase()}`, id: o.id, name: o.name }))}
+                  onSelect={(d) => navigate(`/platform/tenants/${d.id}?name=${encodeURIComponent(d.name)}`)} />
+              : <div className="empty-state">{t('pa.no_activity')}</div>}
+          </ChartCard>
         </div>
       )}
 
@@ -260,7 +216,6 @@ export default function PlatformDashPage() {
           <option value="on_hold">{t('pa.act_on_hold')}</option>
         </select>
         <button className="btn btn-outline" onClick={exportCsv} disabled={!filtered.length}>{t('pa.export_csv')}</button>
-        <button className="btn btn-primary" onClick={() => setShowCreate(true)}>{t('pa.new_org')}</button>
       </div>
 
       {loading && <div className="empty-state"><div className="spinner"></div></div>}
@@ -324,7 +279,7 @@ export default function PlatformDashPage() {
                     {/* Derived from sign-ins, separate from the status above. */}
                     <td><ActivityBadge ten={ten} t={t} /></td>
                     <td style={{ fontSize:12,color:'var(--subtext)' }}>
-                      {ten.last_activity ? new Date(ten.last_activity).toLocaleDateString() : t('pa.no_activity')}
+                      {ten.last_activity ? fmtDate(ten.last_activity) : t('pa.no_activity')}
                     </td>
                     <td style={{ textAlign:'right',position:'relative' }} data-row-menu>
                       <button
@@ -370,8 +325,28 @@ export default function PlatformDashPage() {
 
       <div style={{ fontSize:11,color:'var(--subtle)',marginTop:14,lineHeight:1.6 }}>{t('pa.privacy_note')}</div>
 
-      {showCreate && <CreateOrgModal onClose={() => setShowCreate(false)} onCreated={() => { setShowCreate(false); load(); showToast(t('pa.created'),'success'); }} t={t} />}
-    </>
+      {showCreate && (
+        <CreateOrgModal t={t} onClose={() => setShowCreate(false)}
+          onCreated={(res) => {
+            setShowCreate(false); load();
+            showToast(`${t('pa.created')} · ${t('pa.org_slug')}: ${res.slug} · ${t('pa.admin_email')}: ${res.admin_email}`, 'success');
+          }} />
+      )}
+
+      {confirmHold && (
+        <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && setConfirmHold(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="hold-title" style={{ maxWidth: 460 }}>
+            <div className="modal-header"><span id="hold-title">{t('pa.hold_confirm_title', { name: confirmHold.name })}</span>
+              <button className="modal-close" onClick={() => setConfirmHold(null)} aria-label={t('btn.cancel')}>✕</button></div>
+            <div className="modal-body"><p style={{ margin: 0, lineHeight: 1.6 }}>{t('pa.hold_confirm_body')}</p></div>
+            <div className="modal-footer">
+              <button className="btn btn-outline" onClick={() => setConfirmHold(null)}>{t('btn.cancel')}</button>
+              <button className="btn btn-danger" disabled={busy} onClick={() => toggleStatus(confirmHold, true)}>{t('pa.suspend')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -409,13 +384,17 @@ function CreateOrgModal({ onClose, onCreated, t }) {
   }
 
   async function handleSubmit() {
-    if (!orgName||!slug||!adminName||!adminEmail||!adminPass) { setError(t('pa.all_required')); return; }
+    const code = slug.replace(/^-+|-+$/g, '');
+    const missing = [[orgName, t('pa.org_name')], [code, t('pa.org_slug')], [adminName, t('pa.admin_name')],
+      [adminEmail, t('pa.admin_email')], [adminPass, t('pa.admin_password')]].filter(([v]) => !String(v).trim()).map(([, l]) => l);
+    if (missing.length) { setError(`${t('pa.all_required')} (${missing.join(', ')})`); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail.trim())) { setError(t('pa.bad_email')); return; }
+    if (adminPass.length < 12) { setError(t('pa.short_password')); return; }
     setSaving(true); setError('');
     try {
-      const res = await platformApi.createTenant({ org_name: orgName, slug, admin_name: adminName, admin_email: adminEmail, admin_password: adminPass });
+      const res = await platformApi.createTenant({ org_name: orgName, slug: code, admin_name: adminName, admin_email: adminEmail, admin_password: adminPass });
       if (res.data.success) {
-        alert(`✅ ${t('pa.created')}\n\n${t('pa.org_slug')}: ${res.data.slug}\n${t('pa.admin_email')}: ${res.data.admin_email}`);
-        onCreated();
+        onCreated(res.data);
       } else { setError(res.data.error || t('pa.create_failed')); }
     } catch (err) {
       // axios throws on every non-2xx, so this branch - not the one above - is what runs for a
@@ -438,7 +417,7 @@ function CreateOrgModal({ onClose, onCreated, t }) {
             <input className="form-control" id="co-org-name" value={orgName} onChange={e => handleOrgNameChange(e.target.value)} /></div>
           <div className="form-group"><label>{t('pa.org_slug')} *<InfoDot term="org_code" /></label>
             <input className="form-control" id="co-slug" value={slug}
-              onChange={e => { setSlug(e.target.value); setSlugEdited(true); }} style={{ textTransform:'lowercase' }} />
+              onChange={e => { setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-{2,}/g, '-')); setSlugEdited(true); }} />
             <div style={{ fontSize:11,color:'var(--subtle)',marginTop:3 }}>{t('pa.slug_hint')}{slug||'your-code'}</div>
           </div>
           <div style={{ fontSize:13,fontWeight:600,color:'var(--heading)',margin:'14px 0 10px' }}>{t('pa.admin_account')}</div>

@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { ideasApi } from '../services/api';
+import { ideasApi, errorMessage } from '../services/api';
 import { statusBadge, impactBadge, scoreBadgeClass, translateStatus, translateImpact, fmtDate, fmtDateTime, parseServerDate, engagementIndex } from '../utils/helpers';
 import IdeaDetailModal from '../components/IdeaDetailModal';
 import ReviewActionModal from '../components/ReviewActionModal';
@@ -12,6 +12,7 @@ import ReviewerDecisionModal from '../components/ReviewerDecisionModal';
 import ScreenGuard from '../components/ScreenGuard';
 import Pager, { usePager } from '../components/Pager';
 import QcBadge from '../components/QcBadge';
+import { PageHeader } from '../components/UI';
 
 function EngBadge({ aiScore, avgRating, voteCount, t }) {
   const ei = engagementIndex(aiScore, avgRating, voteCount);
@@ -56,7 +57,7 @@ export default function ReviewQueuePage() {
       const res = await ideasApi.reviewQueue();
       if (res.data.success) { setIdeas(res.data.ideas || []); setChain(res.data.chain || null); setSelected(new Set()); }
       else setError(res.data.error || t('msg.fail_queue'));
-    } catch { setError(t('msg.fail_queue')); }
+    } catch (e) { setError(errorMessage(e, t('msg.fail_queue'))); }
     setLoading(false);
   }
 
@@ -95,7 +96,7 @@ export default function ReviewQueuePage() {
         setSelected(new Set()); setSelectAll(false);
         load();
       } else showToast(res.data.error || t('msg.error'), 'danger');
-    } catch { showToast(t('msg.network_error'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.network_error')), 'danger'); }
   }
 
   // Twenty to a page: the list endpoints already bound what they return, but rendering every
@@ -111,6 +112,7 @@ export default function ReviewQueuePage() {
 
   return (
     <ScreenGuard>
+      <PageHeader title={t('nav.review')} subtitle={t('ph.review_sub')} />
       {!canDecide && (
         <div className="alert alert-info" style={{ marginBottom: 16 }}>
           {t('review.admin_readonly')}

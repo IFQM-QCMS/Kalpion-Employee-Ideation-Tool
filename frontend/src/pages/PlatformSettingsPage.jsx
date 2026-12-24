@@ -2,12 +2,13 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
-import { platformApi } from '../services/api';
+import { platformApi, errorMessage } from '../services/api';
 import { fmtDate } from '../utils/helpers';
 import InfoDot from '../components/InfoDot';
 import MessagingConnector from '../components/MessagingConnector';
 import { GatewayPanel } from './PlatformBillingPage';
 import OrgPicker from '../components/OrgPicker';
+import { PageHeader } from '../components/UI';
 
 // Mirrors DEFAULT_STAGES in backend/src/services/approvalStages.js - shown so a platform
 // admin can see what a new organisation starts with, not edit it here.
@@ -33,14 +34,11 @@ export default function PlatformSettingsPage() {
 
   return (
     <>
-      <div style={{ marginBottom:18 }}>
-        <h1 style={{ fontSize:26,fontWeight:800,color:'var(--heading)',margin:0,letterSpacing:'-.5px' }}>{t('ps.title')}</h1>
-        <div style={{ fontSize:13,color:'var(--subtle)',marginTop:4 }}>{t('ps.sub')}</div>
-      </div>
+      <PageHeader title={t('ps.title')} subtitle={t('ps.sub')} />
 
-      <div className="tab-bar">
+      <div className="tab-bar" role="tablist">
         {TABS.map((key, i) => (
-          <div key={key} className={`tab${tab === i ? ' active' : ''}`} onClick={() => setTab(i)}>{t(key)}</div>
+          <button type="button" role="tab" aria-selected={tab === i} key={key} className={`tab${tab === i ? ' active' : ''}`} onClick={() => setTab(i)}>{t(key)}</button>
         ))}
       </div>
 
@@ -263,7 +261,7 @@ function MaintenanceTab() {
       setPlaceholder(r.data.default_message || '');
       // Only prefill when the operator actually wrote something.
       setMessage(r.data.message && r.data.message !== r.data.default_message ? r.data.message : '');
-    } catch { showToast(t('msg.fail_load'), 'danger'); }
+    } catch (e) { showToast(errorMessage(e, t('msg.fail_load')), 'danger'); }
     setLoaded(true);
   }
 
@@ -350,7 +348,7 @@ function AdminsTab() {
   useEffect(() => { load(); }, []);
   async function load() {
     try { const r = await platformApi.admins(); setAdmins(r.data.admins || []); }
-    catch { showToast(t('msg.fail_load'), 'danger'); }
+    catch (e) { showToast(errorMessage(e, t('msg.fail_load')), 'danger'); }
   }
 
   async function add() {
@@ -422,9 +420,15 @@ function AdminsTab() {
     setBusy(true);
     try {
       const res = await platformApi.changeOwnPassword(pw);
-      if (res.data.success) { setPw({ current_password:'', new_password:'' }); showToast(t('ps.pw_changed'), 'success'); }
+      if (res.data.success) {
+        // Changing the password revokes every older platform-admin session, this one included;
+        // the response carries a fresh token, which has to replace the old one or the next
+        // request signs this admin out.
+        if (res.data.token) localStorage.setItem('ifqm_token', res.data.token);
+        setPw({ current_password:'', new_password:'' }); showToast(t('ps.pw_changed'), 'success');
+      }
       else showToast(res.data.error || t('msg.server_error'), 'danger');
-    } catch (err) { showToast(err?.response?.data?.error || t('msg.network_error'), 'danger'); }
+    } catch (err) { showToast(errorMessage(err, t('msg.network_error')), 'danger'); }
     setBusy(false);
   }
 

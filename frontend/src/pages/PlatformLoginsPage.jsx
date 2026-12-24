@@ -4,6 +4,9 @@ import { platformApi, saveBlob } from '../services/api';
 import { fmtDateTime } from '../utils/helpers';
 import InfoDot from '../components/InfoDot';
 import Pager, { usePager } from '../components/Pager';
+import { PageHeader, StatTile } from '../components/UI';
+const toneOf = (c = '') => (/success|10b981/.test(c) ? 'success' : /warning|f59e0b/.test(c) ? 'warning'
+  : /danger/.test(c) ? 'danger' : /info|0891b2/.test(c) ? 'info' : 'primary');
 
 // Sign-in activity for the IFQM platform console.
 
@@ -127,27 +130,11 @@ export default function PlatformLoginsPage() {
 
   return (
     <>
-      <div style={{ marginBottom: 20 }}>
-        <h1 style={{ fontSize: 26, fontWeight: 800, color: 'var(--heading)', margin: 0, letterSpacing: '-.5px' }}>
-          {t('la.title')}
-        </h1>
-        <div style={{ fontSize: 13, color: 'var(--subtle)', marginTop: 4 }}>{t('la.subtitle')}</div>
-      </div>
+      <PageHeader title={t('la.title')} subtitle={t('la.subtitle')} />
 
-      <div className="kpi-grid">
-        {kpis.map(([label, val, color, bg]) => (
-          <div className="card kpi-card" key={label}>
-            <div className="kpi-icon" style={{ background: bg, color }}>
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4" />
-                <polyline points="10 17 15 12 10 7" /><line x1="15" y1="12" x2="3" y2="12" />
-              </svg>
-            </div>
-            <div>
-              <div className="kpi-value" style={{ color }}>{val}</div>
-              <div className="kpi-label">{label}</div>
-            </div>
-          </div>
+      <div className="stat-grid">
+        {kpis.map(([label, val, color], i) => (
+          <StatTile key={label} label={label} value={val ?? 0} tone={toneOf(color)} icon={['check', 'alert', 'pause', 'users'][i]} />
         ))}
       </div>
 

@@ -60,7 +60,7 @@ export default function ContentProtection({ enabled }) {
 
   if (!enabled) return null;
 
-  const stamp = [user?.name, user?.employee_id, new Date().toLocaleDateString()]
+  const stamp = [user?.name, user?.employee_id, new Date().toLocaleDateString('en-IN')]
     .filter(Boolean).join(' · ');
 
   return (

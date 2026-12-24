@@ -263,6 +263,33 @@ function headerSafe(s) {
 }
 
 /*
+ * GTM: the notifications in the queue are written as plain text - "Dear X,\n\n..." - with
+ * idea titles and reviewers' comments typed by users, and were sent as HTML exactly as they
+ * stood. The line breaks collapsed into one paragraph, and a title such as
+ * <a href="...">click</a> arrived in a reviewer's inbox as a working link. Plain text is
+ * escaped, laid out in paragraphs, its URLs made clickable, and wrapped in a simple frame.
+ * A body that is already a full HTML document is the sender's own and goes as it is.
+ */
+export function asEmailHtml(body) {
+  const text = String(body ?? '');
+  if (/^\s*(<!doctype html|<html)/i.test(text)) return text;
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[c]));
+  const linkify = (s) => s.replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g,
+    (u) => `<a href="${u}" style="color:#1d4ed8">${u}</a>`);
+  const paras = text.replace(/\r\n/g, '\n').split(/\n{2,}/)
+    .map((p) => `<p style="margin:0 0 14px">${linkify(esc(p)).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+  return '<!DOCTYPE html><html><head><meta charset="UTF-8"></head>'
+    + '<body style="margin:0;background:#f4f6fb;padding:24px 12px;font-family:Segoe UI,Arial,sans-serif">'
+    + '<div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:10px;'
+    + 'border:1px solid #e2e8f0;padding:28px 28px 18px;color:#1e293b;font-size:14.5px;line-height:1.6">'
+    + paras
+    + '<p style="margin:22px 0 0;color:#94a3b8;font-size:12px">Sent by Kalpion. '
+    + 'You receive this because of your role in your organisation\'s idea programme.</p>'
+    + '</div></body></html>';
+}
+
+/*
  * Send one HTML email. Returns true on success; throws on SMTP error (matching the PHP
  * contract used by the queue processor).
  */
@@ -416,7 +443,7 @@ export async function processEmailQueue(db) {
         email.to_email,
         email.to_name,
         email.subject,
-        email.body
+        asEmailHtml(email.body)
       );
       await db.execute(
         sent

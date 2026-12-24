@@ -4,6 +4,9 @@ import { useToast } from '../context/ToastContext';
 import { platformApi, saveBlob } from '../services/api';
 import { fmtDate } from '../utils/helpers';
 import InfoDot from '../components/InfoDot';
+import { PageHeader, StatTile } from '../components/UI';
+const toneOf = (c = '') => (/success|10b981/.test(c) ? 'success' : /warning|f59e0b/.test(c) ? 'warning'
+  : /danger/.test(c) ? 'danger' : /info|0891b2/.test(c) ? 'info' : 'primary');
 
 // The plan catalogue - what IFQM sells.
 
@@ -458,39 +461,19 @@ export default function PlatformPlansPage() {
 
   return (
     <>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start',
-                    gap: 16, flexWrap: 'wrap', marginBottom: 20 }}>
-        <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800, color: 'var(--heading)', margin: 0, letterSpacing: '-.5px' }}>
-            {t('pl.title')}
-          </h1>
-          <div style={{ fontSize: 13, color: 'var(--subtle)', marginTop: 4 }}>
-            {t('pl.sub')}
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <PageHeader title={t('pl.title')} subtitle={t('pl.sub')} actions={<>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button className="btn btn-outline" onClick={load}>{t('btn.refresh')}</button>
           <button className="btn btn-outline" onClick={exportCsv} disabled={!filtered.length}>
             {t('pl.export')}
           </button>
           <button className="btn btn-primary" onClick={() => setEditing(null)}>+ New plan</button>
         </div>
-      </div>
+        </>} />
 
-      <div className="kpi-grid">
-        {kpis.map(([label, val, color, bg]) => (
-          <div className="card kpi-card" key={label}>
-            <div className="kpi-icon" style={{ background: bg, color }}>
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2">
-                <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                <polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" />
-              </svg>
-            </div>
-            <div>
-              <div className="kpi-value" style={{ color }}>{val ?? 0}</div>
-              <div className="kpi-label">{label}</div>
-            </div>
-          </div>
+      <div className="stat-grid">
+        {kpis.map(([label, val, color], i) => (
+          <StatTile key={label} label={label} value={val ?? 0} tone={toneOf(color)} icon={['inbox', 'check', 'pause', 'star'][i]} />
         ))}
       </div>
 

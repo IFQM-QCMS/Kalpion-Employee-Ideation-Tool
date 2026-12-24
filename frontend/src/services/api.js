@@ -532,3 +532,17 @@ export const platformApi = {
   ticketUpdate: (id, data) => api.patch(`/platform/tickets/${id}`, data),
   ticketCreate: (data) => api.post('/platform/tickets', data),
 };
+
+/**
+ * The message to show a person for a failed request: the server's own explanation when it gave
+ * one ("The title is too long (300 characters, limit 255)"), otherwise the caller's fallback.
+ * Catch blocks used to throw the server's answer away and say "Server error. Please try again."
+ * for every refusal, which told the person nothing they could act on.
+ */
+export function errorMessage(err, fallback) {
+  const d = err?.response?.data;
+  const msg = (d && typeof d === 'object') ? (d.error || d.message) : '';
+  if (typeof msg === 'string' && msg.trim()) return msg.trim();
+  if (!err?.response && err?.request) return fallback; // network: nothing more specific to say
+  return fallback;
+}

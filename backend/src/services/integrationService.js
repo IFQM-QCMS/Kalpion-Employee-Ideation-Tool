@@ -4,6 +4,7 @@ import { getOrgSettings } from './mailerService.js';
 import { pushIdeaToQcms } from './qcmsService.js';
 import { badRequest } from '../utils/respond.js';
 import logger from '../utils/logger.js';
+import { assertPublicHost } from '../utils/netGuard.js';
 
 const KEY_MASK = '••••••••';
 
@@ -48,7 +49,11 @@ export async function saveQcmsConfig(db, body) {
   if (body.enabled !== undefined) writes.push(['qcms_enabled', body.enabled ? '1' : '0']);
 
   // Base URL: a blank value clears the override so the.env default applies again.
-  if (body.base_url !== undefined) writes.push(['qcms_base_url', normalizeBaseUrl(body.base_url)]);
+  if (body.base_url !== undefined) {
+    const url = normalizeBaseUrl(body.base_url);
+    if (url) await assertPublicHost(new URL(url).hostname, 'OctaQube base URL');
+    writes.push(['qcms_base_url', url]);
+  }
 
   // The key is written only when a real one is typed.
   if (body.api_key_clear) {
@@ -82,7 +87,9 @@ export async function listApprovedIdeas(db) {
                FROM idea_co_suggesters cs JOIN users cu ON cu.id = cs.user_id
               WHERE cs.idea_id = i.id) AS co_suggester_names
        FROM ideas i JOIN users u ON u.id = i.submitter_id
-      WHERE i.status = 'Approved'
+      -- An idea implemented before it was ever sent to the QC system used to be unreachable:
+      -- the list held only ideas still at Approved.
+      WHERE i.status IN ('Approved', 'Implemented')
       ORDER BY i.updated_at DESC`
   );
   return { success: true, ideas: rows };
@@ -93,7 +100,10 @@ async function resolvePushContext(db) {
   const s = await getOrgSettings(db);
   const apiKey = (s.qcms_api_key || '').trim();
   // This tenant's saved override wins; otherwise the operator's.env default.
-  const baseUrl = (s.qcms_base_url || '').trim() || config.qcms.baseUrl;
+  const override = (s.qcms_base_url || '').trim();
+  // Checked again at use, not only at save: a name can be re-pointed after it was accepted.
+  if (override) await assertPublicHost(new URL(override).hostname, 'OctaQube base URL');
+  const baseUrl = override || config.qcms.baseUrl;
   const enabled = s.qcms_enabled === '1';
   return { apiKey, baseUrl, enabled };
 }
