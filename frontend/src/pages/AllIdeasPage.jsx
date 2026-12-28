@@ -13,6 +13,7 @@ import Pager, { usePager } from '../components/Pager';
 import VoteWidget from '../components/VoteWidget';
 import QcBadge from '../components/QcBadge';
 import { PageHeader } from '../components/UI';
+import { useLiveRefresh } from '../context/LiveContext';
 
 // Escape for the print window - that HTML is built by string concatenation, so React's
 // automatic escaping does not apply to it.
@@ -39,26 +40,10 @@ export default function AllIdeasPage() {
   const pollRef = useRef(null);
   const canArchive = isAdmin(user?.role) || isSuperAdmin(user?.role);
 
-  // Refresh while somebody is actually looking.
-  useEffect(() => {
-    loadIdeas();
-
-    const start = () => {
-      clearInterval(pollRef.current);
-      pollRef.current = setInterval(loadIdeas, 60000);
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') { loadIdeas(); start(); }
-      else clearInterval(pollRef.current);
-    };
-
-    start();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      clearInterval(pollRef.current);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [search, status, impact, archived]);
+  useEffect(() => { loadIdeas(); }, [search, status, impact, archived]);
+  // Live: reloads within seconds of any change in the organisation, while the tab is visible
+  // (replaces a full reload every 60 seconds).
+  useLiveRefresh(() => loadIdeas());
 
   async function loadIdeas() {
     try {

@@ -4,6 +4,21 @@ import * as hierarchyTemplate from '../services/hierarchyTemplateService.js';
 import * as authService from '../services/authService.js';
 import { respond, badRequest } from '../utils/respond.js';
 import asyncHandler from '../utils/asyncHandler.js';
+import { repairStrandedIdeas } from '../services/ideaService.js';
+
+/*
+ * Who holds which role, and who reports to whom, decide where ideas go. After any change to
+ * either, ideas already in flight are re-routed straight away (in the background, so the
+ * admin's save is not held up) instead of waiting for the next scheduled pass.
+ */
+function rerouteSoon(db) {
+  setImmediate(() => { repairStrandedIdeas(db).catch(() => {}); });
+}
+const withReroute = (fn) => async (req, res) => {
+  const out = await fn(req);
+  rerouteSoon(req.db);
+  respond(res, out);
+};
 
 export const list = asyncHandler(async (req, res) =>
   respond(res, await userService.list(req.db, req.user, req.query.q))
@@ -40,6 +55,7 @@ export const hierarchyTemplate_preview = asyncHandler(async (req, res) => {
 export const hierarchyTemplate_apply = asyncHandler(async (req, res) => {
   if (!req.file) throw badRequest('No file uploaded.');
   respond(res, await hierarchyTemplate.applyUpload(req.db, req.file.buffer));
+  rerouteSoon(req.db);
 });
 
 /** GET /api/users/:id/chain - MOM §13.8, one person's full reporting line. */
@@ -47,21 +63,17 @@ export const reportingChain = asyncHandler(async (req, res) =>
   respond(res, await userService.reportingChain(req.db, req.params.id))
 );
 
-export const createUser = asyncHandler(async (req, res) =>
-  respond(res, await userService.createUser(req.db, req.user, req.body || {}, req.tenant))
-);
+export const createUser = asyncHandler(withReroute((req) =>
+  userService.createUser(req.db, req.user, req.body || {}, req.tenant)));
 
-export const updateUser = asyncHandler(async (req, res) =>
-  respond(res, await userService.updateUser(req.db, req.user, req.params.id ?? req.body?.id, req.body || {}, req.tenant))
-);
+export const updateUser = asyncHandler(withReroute((req) =>
+  userService.updateUser(req.db, req.user, req.params.id ?? req.body?.id, req.body || {}, req.tenant)));
 
-export const updateManager = asyncHandler(async (req, res) =>
-  respond(res, await userService.updateManager(req.db, req.user, req.params.id, req.body || {}))
-);
+export const updateManager = asyncHandler(withReroute((req) =>
+  userService.updateManager(req.db, req.user, req.params.id, req.body || {})));
 
-export const deleteUser = asyncHandler(async (req, res) =>
-  respond(res, await userService.deleteUser(req.db, req.user, req.params.id ?? req.body?.id, req.tenant))
-);
+export const deleteUser = asyncHandler(withReroute((req) =>
+  userService.deleteUser(req.db, req.user, req.params.id ?? req.body?.id, req.tenant)));
 
 export const roles = asyncHandler(async (req, res) =>
   respond(res, await userService.roles(req.db, req.user))

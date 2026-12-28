@@ -472,114 +472,178 @@ export async function escalateOverdueIdeas(db, { now = null } = {}) {
   return { checked: rows.length, escalated };
 }
 
-/** Move ideas that are waiting on somebody who does not exist. */
+/*
+ * Put every in-flight idea where the ROUTING RULES say it should be. Runs in the background
+ * (maintenance) and after the approval path changes. It:
+ *   - re-routes an idea whose approver has left, or whose stage was removed,
+ *   - moves an idea that is sitting at or below its own author's level (a team lead's idea
+ *     that went to another team lead) up to the stage above the author,
+ *   - closes, as approved, an idea that was approved and is waiting only for stages nobody
+ *     holds (rule 5) - so no idea is ever left parked,
+ *   - sends an idea with nobody in the chain above its author to the author's manager (rule 6).
+ */
 export async function repairStrandedIdeas(db) {
   const cfg = await getApprovalConfig(db);
-  if (!cfg.approvers.length) return { checked: 0, moved: 0, stranded: 0 };
+  if (!cfg.approvers.length) return { checked: 0, moved: 0, stranded: 0, closed: 0 };
 
   const [rows] = await db.execute(
-    `SELECT i.id, i.idea_code, i.title, i.submitter_id, i.current_stage, i.current_reviewer_id,
-            rv.status AS reviewer_status,
+    `SELECT i.*, s.role AS author_role, s.name AS author_name,
+            rv.status AS reviewer_status, rv.role AS reviewer_role,
             (SELECT COUNT(*) FROM idea_workflow w
-              WHERE w.idea_id = i.id AND w.action = 'Approved') AS approvals
+              WHERE w.idea_id = i.id AND w.action = 'Approved') AS approvals,
+            (SELECT w.actor_id FROM idea_workflow w
+              WHERE w.idea_id = i.id AND w.action = 'Approved'
+              ORDER BY w.created_at DESC, w.id DESC LIMIT 1) AS last_approver_id,
+            (SELECT w.stage FROM idea_workflow w
+              WHERE w.idea_id = i.id AND w.action = 'Approved'
+              ORDER BY w.created_at DESC, w.id DESC LIMIT 1) AS last_approved_stage
        FROM ideas i
+       JOIN users s ON s.id = i.submitter_id
        LEFT JOIN users rv ON rv.id = i.current_reviewer_id
       WHERE i.status IN ('Submitted','Under Review')
+        AND i.archived_at IS NULL
         AND COALESCE(i.workflow_type,'hierarchical') = 'hierarchical'`
   );
-  if (!rows.length) return { checked: 0, moved: 0, stranded: 0 };
+  if (!rows.length) return { checked: 0, moved: 0, stranded: 0, closed: 0 };
 
   let moved = 0;
   let stranded = 0;
+  let closed = 0;
+  const idx = (k) => cfg.approvers.findIndex((a) => a.stage === k);
 
   for (const idea of rows) {
-    // Is this idea in a state somebody can act on?
-    const stageSpec = cfg.approvers.find((a) => a.stage === idea.current_stage);
-    const stageExists = !!stageSpec;
+    const icfg = configForIdea(cfg, idea);
+    const label = (k) => icfg.labels[k] || k;
+    const stageSpec = icfg.approvers.find((a) => a.stage === idea.current_stage);
+    const approvals = Number(idea.approvals) || 0;
     const assigneeAlive = idea.current_reviewer_id
       && idea.reviewer_status === 'active'
+      && !ADMIN_ACCOUNTS.includes(idea.reviewer_role)
       && Number(idea.current_reviewer_id) !== Number(idea.submitter_id);
 
-    if (stageExists && assigneeAlive) {
-      // Everything above asks whether SOMEBODY can act.
+    // Is the idea below where its author's level says it must start? (Old routing bug.)
+    const entry = entryStageFor(icfg, idea.author_role);
+    const belowAuthor = approvals === 0 && stageSpec
+      && (entry === null ? !assigneeAlive || stageSpec.role === idea.author_role
+        : idx(idea.current_stage) < idx(entry));
+
+    if (stageSpec && assigneeAlive && !belowAuthor) {
+      // Healthy. One refinement: if the author's OWN line now has a holder for this stage and
+      // the idea sits with someone else, hand it to them.
+      if (stageSpec.role !== idea.reviewer_role) continue; // a manager standing in (rule 6)
       const own = await lineHolderFor(db, idea.submitter_id, stageSpec.role);
       if (!own || Number(own.id) === Number(idea.current_reviewer_id)) continue;
-
-      await db.execute(
-        'UPDATE ideas SET current_reviewer_id = ?, updated_at = NOW() WHERE id = ?',
-        [own.id, idea.id]
-      );
+      await db.execute('UPDATE ideas SET current_reviewer_id = ?, updated_at = NOW() WHERE id = ?',
+        [own.id, idea.id]);
       try {
         await addNotification(db, own.id, 'Idea Awaiting Your Approval',
-          `Idea ${idea.idea_code} - "${idea.title}" - is now with you as `
-          + `${cfg.labels[idea.current_stage] || idea.current_stage}.`, idea.id);
-      } catch { /* best effort: the routing is the thing that matters */ }
-      logger.info(`idea ${idea.idea_code}: moved to ${own.name} - the submitter's own `
-        + `${cfg.labels[idea.current_stage] || idea.current_stage}`);
+          `Idea ${idea.idea_code} - "${idea.title}" - is now with you as ${label(idea.current_stage)}.`, idea.id);
+      } catch { /* best effort */ }
       moved++;
       continue;
     }
 
-    // Where to resume from.
-    const from = Number(idea.approvals) > 0 && idea.current_stage
-      ? idea.current_stage
-      : cfg.approvers[0].stage;
+    // Work out where it should be now.
+    let target;
+    if (approvals > 0 && !belowAuthor) {
+      // Approved at least once: carry on from the stage after the last approval.
+      const after = idea.last_approved_stage ? advanceStage(icfg, idea.last_approved_stage) : null;
+      const from = stageSpec && !assigneeAlive ? idea.current_stage : after?.stage;
+      target = from
+        ? await resolveActionableStage(db, icfg, from, idea.submitter_id, { ideaId: idea.id })
+        : { stranded: true, skipped: [] };
+      if (target.stranded) {
+        await closeAsApproved(db, icfg, idea, Number(idea.last_approver_id),
+          idea.last_approved_stage,
+          `[Final approval: nobody is available for ${(target.skipped || []).map(label).join(', ') || 'the remaining stages'}]`);
+        closed++;
+        continue;
+      }
+    } else {
+      target = await routeNewIdea(db, icfg, { id: idea.submitter_id, role: idea.author_role },
+        { ideaId: idea.id });
+    }
 
-    const resolved = await resolveActionableStage(db, cfg, from, idea.submitter_id);
-
-    if (resolved.stranded || !resolved.stage) {
-      // Still nobody. Park it at the stage that is BLOCKING, so the next pass asks the right
-      // question - "can anybody act at plant_head yet?" - rather than looking at a stage that
-      // has already finished with it and concluding all is well.
-      if (resolved.stage && resolved.stage !== idea.current_stage) {
-        const pos = cfg.approvers.findIndex((a) => a.stage === resolved.stage) + 1;
+    if (target.stranded || !target.stage) {
+      if (idea.current_reviewer_id || idea.current_stage !== target.stage) {
         await db.execute(
-          `UPDATE ideas SET current_stage = ?, current_reviewer_id = NULL,
-                  escalation_level = ?, updated_at = NOW()
-            WHERE id = ?`,
-          [resolved.stage, pos, idea.id]
-        );
+          'UPDATE ideas SET current_stage = ?, current_reviewer_id = NULL, updated_at = NOW() WHERE id = ?',
+          [target.stage, idea.id]);
       }
       stranded++;
       continue;
     }
 
-    const nextAssignee = resolved.assignee ? resolved.assignee.id : null;
-    if (resolved.stage === idea.current_stage
-        && Number(nextAssignee) === Number(idea.current_reviewer_id)) continue;
+    const nextAssignee = target.assignee ? target.assignee.id : null;
+    if (target.stage === idea.current_stage
+        && Number(nextAssignee || 0) === Number(idea.current_reviewer_id || 0)) continue;
 
-    const position = cfg.approvers.findIndex((a) => a.stage === resolved.stage) + 1;
     await db.execute(
       `UPDATE ideas SET current_stage = ?, current_reviewer_id = ?, escalation_level = ?, updated_at = NOW()
         WHERE id = ?`,
-      [resolved.stage, nextAssignee, position, idea.id]
-    );
+      [target.stage, nextAssignee, Math.max(1, idx(target.stage) + 1), idea.id]);
 
-    // Tell the new owner. A silent reassignment is an idea that arrives in somebody's queue
-    // with no reason to look at it - and the person it moved FROM is usually gone, so nobody
-    // else is going to mention it.
-    if (resolved.assignee) {
-      try {
-        await addNotification(db, resolved.assignee.id, 'Idea Awaiting Your Approval',
-          `Idea ${idea.idea_code} - "${idea.title}" - is now with you as `
-          + `${cfg.labels[resolved.stage] || resolved.stage}.`, idea.id);
-      } catch { /* best effort: the routing is the thing that matters */ }
-    }
-
-    const was = idea.current_stage ? (cfg.labels[idea.current_stage] || idea.current_stage) : 'no stage';
-    const now = cfg.labels[resolved.stage] || resolved.stage;
-    const why = !stageExists ? `${was} is no longer in the chain`
-      : !idea.current_reviewer_id ? `nobody was assigned at ${was}`
-      : `the ${was} it was with is no longer active`;
-    logger.info(`idea ${idea.idea_code}: re-routed to ${now}`
-      + `${resolved.assignee ? ` (${resolved.assignee.name})` : ''} - ${why}`);
+    const withWhom = target.assignee
+      ? `${target.assignee.name}${target.viaLineManager ? ' (their manager)' : ` as ${label(target.stage)}`}`
+      : `any ${label(target.stage)}`;
+    try {
+      await addWorkflow(db, idea.id, idea.current_reviewer_id || idea.submitter_id, 'Commented',
+        `[Routing corrected -> now with ${withWhom}]`, idea.current_stage || 'originator');
+    } catch { /* best effort */ }
+    await notifyHolders(db, target.holders, 'Idea Awaiting Your Approval',
+      `Idea ${idea.idea_code} - "${idea.title}" by ${idea.author_name} - is now waiting for your decision.`,
+      idea.id, `Action Required: Idea ${idea.idea_code} awaiting your approval`,
+      (h) => `Dear ${h.name},\n\nIdea "${idea.title}" (${idea.idea_code}) by ${idea.author_name} `
+        + `is now waiting for your decision.\n\nOpen it here: ${ideaLink(idea.id, { forReviewer: true })}`);
+    await clearGapAlerts(db, idea.id);
+    logger.info(`idea ${idea.idea_code}: routing corrected -> ${withWhom}`);
     moved++;
   }
 
-  if (moved || stranded) {
-    logger.info(`approval repair: ${moved} idea(s) moved, ${stranded} still with nobody to act`);
+  if (moved || stranded || closed) {
+    logger.info(`approval repair: ${moved} moved, ${closed} closed as approved, ${stranded} with nobody to act`);
   }
-  return { checked: rows.length, moved, stranded };
+  return { checked: rows.length, moved, stranded, closed };
+}
+
+/*
+ * Close an idea as approved WITHOUT a new human decision: the last approval it received
+ * becomes final because nothing staffed remains above it (rule 5). Same effects as a final
+ * approval - points, the author's notification and letter - and the reason on the record.
+ */
+/** An idea that is moving again no longer "needs attention": clear the admins' alert about it. */
+async function clearGapAlerts(db, ideaId) {
+  try {
+    await db.execute(
+      "UPDATE notifications SET is_read = 1 WHERE idea_id = ? AND title = 'Approval path needs attention' AND is_read = 0",
+      [ideaId]);
+  } catch { /* best effort */ }
+}
+
+async function closeAsApproved(db, cfg, idea, approverId, stageKey, note) {
+  await clearGapAlerts(db, idea.id);
+  const label = (k) => cfg.labels[k] || k;
+  await db.execute(
+    `UPDATE ideas SET status = 'Approved', current_stage = NULL, current_reviewer_id = NULL,
+            updated_at = NOW() WHERE id = ? AND status IN ('Submitted','Under Review')`, [idea.id]);
+  await addWorkflow(db, idea.id, approverId || idea.submitter_id, 'Approved', note, stageKey || null);
+  const pts = POINTS.approved || 0;
+  if (pts > 0) {
+    await addPoints(db, idea.submitter_id, pts);
+    await db.execute('UPDATE ideas SET points_awarded = points_awarded + ? WHERE id=?', [pts, idea.id]);
+  }
+  await addNotification(db, idea.submitter_id, 'Idea Approved',
+    `Your idea ${idea.idea_code} was Approved.${pts > 0 ? ` +${pts} points awarded.` : ''}`, idea.id);
+  const [subRows] = await db.execute('SELECT email, name FROM users WHERE id=?', [idea.submitter_id]);
+  const sub = subRows[0];
+  if (sub?.email) {
+    await queueEmail(db, sub.email, sub.name,
+      `Congratulations - your idea ${idea.idea_code} has been approved`,
+      `Dear ${sub.name},\n\nYour idea "${idea.title}" (${idea.idea_code}) has been approved`
+      + `${stageKey ? ` at the ${label(stageKey)} stage, the last stage in use in your organisation` : ''}.\n\n`
+      + `Open it here: ${ideaLink(idea.id)}`);
+  }
+  logger.info(`idea ${idea.idea_code}: closed as approved - ${note}`);
 }
 
 // REVIEW QUEUE
@@ -643,8 +707,13 @@ export async function review(db, user) {
    * the sender's queue, never reached the assignee's, and no one could approve or reject it
    * again.
    */
-  const branches = ["(i.workflow_type = 'multi_reviewer' AND ir.decision = 'pending')"];
-  const args = [];
+  // Second, also unconditional: an idea routed to this person BY NAME - their report's idea that
+  // nobody in the chain sat above (ROUTING RULES, rule 6) - is theirs whatever their role.
+  const branches = [
+    "(i.workflow_type = 'multi_reviewer' AND ir.decision = 'pending')",
+    "(COALESCE(i.workflow_type,'hierarchical') = 'hierarchical' AND i.current_reviewer_id = ?)",
+  ];
+  const args = [uid];
 
   if (chainStages.length || catalogStages.length) {
     const chainIn = chainStages.length
@@ -1042,13 +1111,15 @@ export async function submitOrDraft(db, user, action, b) {
     // Enter the chain at the first stage somebody can actually act on - or, for an idea that
     // was sent back, at the stage that sent it back.
     const ideaCfg = previous ? configForIdea(cfg, previous) : cfg;
-    let entry = ideaCfg.first_stage ? ideaCfg.first_stage.stage : null;
+    // A new idea enters ABOVE its author (see ROUTING RULES); a sent-back idea goes back to the
+    // stage that sent it back.
+    const routeOpts = { ideaId: editId || null, coIds };
     if (isResubmission && previous.returned_stage
         && ideaCfg.approvers.some((a) => a.stage === previous.returned_stage)) {
-      entry = previous.returned_stage;
+      routeOpts.entry = previous.returned_stage;
     }
-    if (entry) {
-      const resolved = await resolveActionableStage(db, ideaCfg, entry, user.id);
+    if (ideaCfg.approvers.length) {
+      const resolved = await routeNewIdea(db, ideaCfg, user, routeOpts);
       currentStage = resolved.stage;
       currentReviewerId = resolved.assignee ? resolved.assignee.id : null;
       submitStageNote = resolved;
@@ -1170,22 +1241,35 @@ export async function submitOrDraft(db, user, action, b) {
     // If entering the chain meant passing stages nobody holds, that goes on the SUBMITTED
     // entry rather than a row of its own.
     let submitNote = null;
-    if (submitStageNote && submitStageNote.skipped.length) {
-      const cfgLabels = (await getApprovalConfig(db)).labels;
+    const cfgLabels = (await getApprovalConfig(db)).labels;
+    const [cr0] = await db.execute('SELECT idea_code FROM ideas WHERE id=?', [ideaId]);
+    const codeNow = cr0[0]?.idea_code || `#${ideaId}`;
+    const notes = [];
+    if (submitStageNote && submitStageNote.skipped?.length) {
       const names = submitStageNote.skipped.map((k) => cfgLabels[k] || k).join(', ');
       const plural = submitStageNote.skipped.length > 1;
-      submitNote = `[Skipped ${names} - nobody in this organisation holds ${plural ? 'those roles' : 'that role'}]`;
+      notes.push(`[Skipped ${names} - nobody available for ${plural ? 'those stages' : 'that stage'}]`);
+    }
+    if (submitStageNote?.viaLineManager) {
+      notes.push(`[Nobody in the approval path sits above ${user.name}; sent to their manager `
+        + `${submitStageNote.assignee.name} for the final decision]`);
+    } else if (submitStageNote?.stranded) {
+      notes.push('[No approver is available for this idea yet]');
+      await reportChainGap(db, { id: ideaId, idea_code: codeNow },
+        `Idea ${codeNow} by ${user.name} has nobody to approve it: no one in the approval path `
+        + `sits above them and they have no manager set. Set their Manager in the User List, or `
+        + 'give someone an approval role.');
+    }
+    if (notes.length) submitNote = notes.join(' ');
 
-      const [cr] = await db.execute('SELECT idea_code FROM ideas WHERE id=?', [ideaId]);
-      await reportChainGap(db, { id: ideaId, idea_code: cr[0]?.idea_code || `#${ideaId}` },
-        `A new idea skipped ${names} because nobody holds ${plural ? 'those roles' : 'that role'}. `
-        + 'Assign the role, or remove the stage from the approval path.');
-    } else if (submitStageNote && submitStageNote.stranded) {
-      const [cr] = await db.execute('SELECT idea_code FROM ideas WHERE id=?', [ideaId]);
-      submitNote = '[No one in this organisation holds any role in the approval path]';
-      await reportChainGap(db, { id: ideaId, idea_code: cr[0]?.idea_code || `#${ideaId}` },
-        'A new idea was submitted, but nobody in this organisation holds any role in the '
-        + 'approval path, so it cannot be reviewed. Assign the roles, or change the path.');
+    // Open to several people: every one of them is told, not none of them.
+    if (submitStageNote?.offLine && submitStageNote.holders?.length) {
+      const lbl = cfgLabels[submitStageNote.stage] || submitStageNote.stage;
+      await notifyHolders(db, submitStageNote.holders, 'New Idea Submitted',
+        `${user.name} submitted idea ${codeNow}. It is waiting for ${lbl} approval - any ${lbl} can act on it.`,
+        ideaId, `Idea ${codeNow} needs ${lbl} approval`,
+        (h) => `Dear ${h.name},\n\n${user.name} has submitted idea ${codeNow} and it needs ${lbl} approval. `
+          + `Any ${lbl} can take it.\n\nOpen it here: ${ideaLink(ideaId, { forReviewer: true })}`);
     }
 
     // 'originator' is a real stage in the chain, and it is the submitter's.
@@ -1342,90 +1426,196 @@ export async function reviewAction(db, user, b) {
     () => reviewActionLocked(db, user, ideaId, decision, comment, forwardTo));
 }
 
-/** The first stage from `startStage` onwards that somebody can actually act on. */
 /*
- * Walk the submitter's reporting line upward and return the first person on it who holds
- * `role`.
+ * ROUTING RULES - one place, applied identically at submit, approve, reopen and repair:
+ *
+ *  1. An idea enters the chain ABOVE its author. A team lead's idea starts at the stage after
+ *     Team Lead, a department manager's after Department Manager, and so on. (It used to start
+ *     at the first stage whatever the author held, so a team lead's idea went looking for
+ *     "another team lead" and, with several of them, sat open to all and assigned to none.)
+ *  2. Nobody decides an idea written by someone they report to, nor one they co-wrote: the
+ *     author, their co-suggesters and everyone below the author in the reporting tree are
+ *     never approvers of it.
+ *  3. At each stage the approver is the holder of that stage's role in the author's own
+ *     reporting line; failing that, the only holder in the organisation; failing that, every
+ *     holder (and all of them are told).
+ *  4. A stage nobody can hold for this idea is stepped over - and recorded on the idea.
+ *  5. If, after an approval, nothing staffed remains above, that approval is FINAL. An idea is
+ *     never left parked waiting for a role nobody has.
+ *  6. If nobody at all in the chain sits above the author, the idea goes to the author's own
+ *     manager from the reporting lines, as its final approver.
  */
-async function lineHolderFor(db, submitterId, role) {
+const ADMIN_ACCOUNTS = ['admin', 'super_admin'];
+
+/** Everybody in the organisation, as one in-memory map - routing walks it several times. */
+async function orgPeople(db) {
+  const [rows] = await db.execute(
+    'SELECT id, name, email, role, status, manager_id FROM users');
+  return new Map(rows.map((r) => [Number(r.id), r]));
+}
+
+/** Everyone below `userId` in the reporting tree, at any depth. */
+function descendantsOf(people, userId) {
+  const kids = new Map();
+  for (const p of people.values()) {
+    const m = Number(p.manager_id) || 0;
+    if (!m) continue;
+    if (!kids.has(m)) kids.set(m, []);
+    kids.get(m).push(Number(p.id));
+  }
+  const out = new Set();
+  const stack = [...(kids.get(Number(userId)) || [])];
+  while (stack.length) {
+    const id = stack.pop();
+    if (out.has(id) || id === Number(userId)) continue;
+    out.add(id);
+    stack.push(...(kids.get(id) || []));
+  }
+  return out;
+}
+
+/** The people who may never decide this author's idea (rule 2). */
+async function blockedFor(db, people, submitterId, { ideaId = null, coIds = [] } = {}) {
+  const blocked = new Set([Number(submitterId), ...descendantsOf(people, submitterId)]);
+  for (const c of coIds) blocked.add(Number(c));
+  if (ideaId) {
+    try {
+      const [cs] = await db.execute(
+        'SELECT user_id FROM idea_co_suggesters WHERE idea_id = ?', [ideaId]);
+      for (const r of cs) blocked.add(Number(r.user_id));
+    } catch { /* legacy tenants without the table */ }
+  }
+  return blocked;
+}
+
+const fit = (p, blocked) => p && p.status === 'active'
+  && !blocked.has(Number(p.id)) && !ADMIN_ACCOUNTS.includes(p.role);
+const pick = (p) => ({ id: p.id, name: p.name, email: p.email });
+
+/*
+ * Walk the submitter's reporting line upward and return the first eligible person on it who
+ * holds `role`. An inactive manager is stepped over, not treated as the end of the line.
+ */
+function lineHolderIn(people, submitterId, role, blocked) {
   const seen = new Set([Number(submitterId)]);
-  let currentId = Number(submitterId);
-
-  for (let hop = 0; hop < 20; hop++) {
-    const [rows] = await db.execute(
-      `SELECT u.id, u.name, u.email, u.role, u.status, u.manager_id
-         FROM users u WHERE u.id = (SELECT manager_id FROM users WHERE id = ?)`,
-      [currentId]
-    );
-    const boss = rows[0];
-    if (!boss) return null;                    // top of the tree
-    if (seen.has(Number(boss.id))) return null; // a cycle in the org chart
+  let cur = people.get(Number(submitterId));
+  for (let hop = 0; cur && hop < 50; hop++) {
+    const boss = people.get(Number(cur.manager_id) || 0);
+    if (!boss || seen.has(Number(boss.id))) return null; // top of the tree, or a cycle
     seen.add(Number(boss.id));
+    if (boss.role === role && fit(boss, blocked)) return pick(boss);
+    cur = boss;
+  }
+  return null;
+}
 
-    // An inactive manager is stepped over rather than treated as the end of the line: somebody
-    // on long leave should not stop their whole team's ideas, and the person above them is the
-    // natural stand-in.
-    if (boss.role === role && boss.status === 'active' && Number(boss.id) !== Number(submitterId)) {
-      return { id: boss.id, name: boss.name, email: boss.email };
-    }
-    currentId = boss.id;
+/** Kept for callers outside the routing core (the repair pass). */
+async function lineHolderFor(db, submitterId, role) {
+  const people = await orgPeople(db);
+  const blocked = await blockedFor(db, people, submitterId);
+  return lineHolderIn(people, submitterId, role, blocked);
+}
+
+/** Rule 6: the author's own manager, the first eligible person up their reporting line. */
+function lineManagerIn(people, submitterId, blocked) {
+  const seen = new Set([Number(submitterId)]);
+  let cur = people.get(Number(submitterId));
+  for (let hop = 0; cur && hop < 50; hop++) {
+    const boss = people.get(Number(cur.manager_id) || 0);
+    if (!boss || seen.has(Number(boss.id))) return null;
+    seen.add(Number(boss.id));
+    if (fit(boss, blocked)) return pick(boss);
+    cur = boss;
   }
   return null;
 }
 
 /*
- * The first stage from `startStage` onwards that somebody can actually act on, and the
- * specific person it belongs to.
+ * Rule 1: where in the chain an author's idea starts. Null means the author already sits at
+ * (or above) the last approver stage, so nobody in the chain is above them.
  */
-async function resolveActionableStage(db, cfg, startStage, submitterId) {
+export function entryStageFor(cfg, authorRole) {
+  const a = cfg.approvers;
+  if (!a.length) return null;
+  let last = -1;
+  a.forEach((s, i) => { if (s.role === authorRole) last = i; });
+  return last < 0 ? a[0].stage : (a[last + 1]?.stage ?? null);
+}
+
+/*
+ * The first stage from `startStage` onwards that somebody can actually act on, and who.
+ * `holders` lists everybody it is open to when it cannot be pinned to one person.
+ */
+async function resolveActionableStage(db, cfg, startStage, submitterId, opts = {}) {
   const approvers = cfg.approvers;
   let i = approvers.findIndex((a) => a.stage === startStage);
   if (i < 0) i = 0;
 
+  const people = opts.people || await orgPeople(db);
+  const blocked = opts.blocked || await blockedFor(db, people, submitterId, opts);
   const skipped = [];
-  let blockedAt = null;   // the first stage that had nobody - where the idea waits
 
   for (; i < approvers.length; i++) {
     const { stage, role } = approvers[i];
 
-    // 1. The submitter's own line of report.
-    const own = await lineHolderFor(db, submitterId, role);
-    if (own) {
-      return { stage, role, assignee: own, skipped, stranded: false, offLine: false };
-    }
+    const own = lineHolderIn(people, submitterId, role, blocked);
+    if (own) return { stage, role, assignee: own, holders: [own], skipped, stranded: false, offLine: false };
 
-    // 2. and 3. Everybody else who holds the role.
-    const [rows] = await db.execute(
-      `SELECT id, name, email FROM users
-        WHERE role = ? AND status = 'active' AND id <> ?
-        ORDER BY id ASC`,
-      [role, submitterId]
-    );
-
-    if (rows.length === 1) {
-      // Unambiguous. "The" plant head is the plant head whether or not anybody filled in a
-      // manager_id.
-      return { stage, role, assignee: rows[0], skipped, stranded: false, offLine: false };
+    const all = [...people.values()]
+      .filter((p) => p.role === role && fit(p, blocked))
+      .sort((x, y) => Number(x.id) - Number(y.id))
+      .map(pick);
+    if (all.length === 1) {
+      return { stage, role, assignee: all[0], holders: all, skipped, stranded: false, offLine: false };
     }
-    if (rows.length > 1) {
-      // Several, and the data cannot say which is the author's. Open to all of them, and flagged
-      // so somebody fixes the org chart.
-      return { stage, role, assignee: null, skipped, stranded: false, offLine: true };
+    if (all.length > 1) {
+      return { stage, role, assignee: null, holders: all, skipped, stranded: false, offLine: true };
     }
-
-    if (!blockedAt) blockedAt = stage;
     skipped.push(stage);
   }
 
-  // Nothing in the rest of the chain can act.
+  // Nothing in the rest of the chain can act on this idea.
   return {
-    stage: blockedAt || (approvers[approvers.length - 1]?.stage ?? null),
-    role: blockedAt ? cfg.approvers.find((a) => a.stage === blockedAt).role : null,
-    assignee: null,
-    skipped: [],
-    stranded: true,
-    offLine: false,
+    stage: null, role: null, assignee: null, holders: [], skipped,
+    stranded: true, offLine: false,
+    lineManager: lineManagerIn(people, submitterId, blocked),
   };
+}
+
+/*
+ * Where a NEW (or reopened-from-scratch) idea goes: rules 1-6 together. Returns
+ * { stage, assignee, holders, skipped, viaLineManager, stranded }.
+ */
+async function routeNewIdea(db, cfg, author, opts = {}) {
+  const people = await orgPeople(db);
+  const blocked = await blockedFor(db, people, author.id, opts);
+  const entry = opts.entry !== undefined ? opts.entry : entryStageFor(cfg, author.role);
+
+  let resolved = entry
+    ? await resolveActionableStage(db, cfg, entry, author.id, { people, blocked })
+    : { stranded: true, skipped: [], holders: [], lineManager: lineManagerIn(people, author.id, blocked) };
+
+  if (!resolved.stranded) return { ...resolved, viaLineManager: false };
+
+  // Rule 6. The idea is recorded at the final stage, with the manager named as its approver.
+  const mgr = resolved.lineManager;
+  if (mgr && cfg.final_stage) {
+    return {
+      stage: cfg.final_stage.stage, role: cfg.final_stage.role, assignee: mgr, holders: [mgr],
+      skipped: resolved.skipped || [], stranded: false, offLine: false, viaLineManager: true,
+    };
+  }
+  return { ...resolved, stage: cfg.final_stage?.stage ?? null, viaLineManager: false };
+}
+
+/** Tell everyone an idea is open to, when it could not be pinned to one person. */
+async function notifyHolders(db, holders, title, message, ideaId, emailSubject, emailBody) {
+  for (const h of holders || []) {
+    try { await addNotification(db, h.id, title, message, ideaId); } catch { /* best effort */ }
+    if (h.email && emailSubject) {
+      try { await queueEmail(db, h.email, h.name, emailSubject, emailBody(h)); } catch { /* best effort */ }
+    }
+  }
 }
 
 /** Say, once, that the chain has a hole in it - to the only people who can mend it. */
@@ -1503,6 +1693,8 @@ async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo
   }
 
   const wfAction = ({ Approved: 'Approved', Rejected: 'Rejected', Implemented: 'Implemented', Returned: 'Returned' })[decision] || 'Reviewed';
+  // Set when an approval closes the idea because nothing staffed remains above (rule 5).
+  let finalNote = '';
 
   // Idempotency guard - no duplicate identical workflow entry within 10s
   const [dup] = await db.execute(
@@ -1522,8 +1714,14 @@ async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo
   const stageRole = stageSpec ? stageSpec.role : null;
   const label = (k) => cfg.labels[k] || k;
 
+  // Somebody the idea was explicitly routed to - its author's manager standing in when nobody in
+  // the chain sits above the author (ROUTING RULES, rule 6) - may decide it whatever their role.
+  const assignedToMe = idea.current_reviewer_id
+    && Number(idea.current_reviewer_id) === Number(user.id)
+    && (idea.workflow_type ?? 'hierarchical') !== 'multi_reviewer';
+
   const chainRoles = [...new Set(cfg.approvers.map((a) => a.role))];
-  if (!chainRoles.includes(user.role)) {
+  if (!assignedToMe && !chainRoles.includes(user.role)) {
     const names = cfg.approvers.map((a) => label(a.stage)).join(' → ') || 'nobody';
     throw forbidden(
       'Your role is not part of this organisation\'s approval chain, so you cannot '
@@ -1568,7 +1766,7 @@ async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo
         'This idea is not waiting at any approval stage. Its chain may have changed; '
         + 'ask an administrator to check the approval path.');
     }
-    if (user.role !== stageRole) {
+    if (user.role !== stageRole && !assignedToMe) {
       throw forbidden(
         `This idea is waiting for ${label(stageKey)} approval. `
         + 'It will reach you when the stages before yours have approved it.'
@@ -1646,38 +1844,22 @@ async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo
       cfg = configForIdea(orgCfg, idea);
     }
 
-    const next = advanceStage(cfg, stageKey);
-
+    // A manager standing in for an empty chain (rule 6) gives the final decision.
+    const next = assignedToMe && user.role !== stageRole ? null : advanceStage(cfg, stageKey);
+    let resolvedNext = null;
     if (next) {
+      resolvedNext = await resolveActionableStage(db, cfg, next.stage, idea.submitter_id,
+        { ideaId });
+      // Rule 5: nothing staffed above - this approval is the final one.
+      if (resolvedNext.stranded) {
+        finalNote = `[Final approval: nobody is available for ${resolvedNext.skipped.map(label).join(', ')}]`;
+      }
+    }
+
+    if (next && !resolvedNext.stranded) {
       // Move to the next stage somebody can act on, skipping any that nobody holds, and route it
       // to the approver in the SUBMITTER's own line - not to whoever happens to hold the role.
-      const resolved = await resolveActionableStage(db, cfg, next.stage, idea.submitter_id);
-
-      if (resolved.stranded) {
-        // Nothing further in the chain can act.
-        const blockedAt = resolved.stage || stageKey;
-        const position = cfg.approvers.findIndex((a) => a.stage === blockedAt) + 1;
-        await db.execute(
-          `UPDATE ideas
-              SET status = 'Under Review', current_stage = ?, current_reviewer_id = NULL,
-                  escalation_level = ?, updated_at = NOW()
-            WHERE id = ?`,
-          [blockedAt, position, ideaId]
-        );
-
-        await addWorkflow(db, ideaId, user.id, 'Approved',
-          `${comment ? comment + ' ' : ''}[Approved at ${label(stageKey)} -> waiting for ${label(blockedAt)}, which nobody holds]`.trim(),
-          stageKey);
-        await reportChainGap(db, idea,
-          `Idea ${idea.idea_code} was approved at ${label(stageKey)} and is now waiting for `
-          + `${label(blockedAt)}, which nobody in this organisation holds. Assign that role and the `
-          + 'idea will move on by itself; it is held, not lost.');
-        return {
-          success: true, decision: 'Waiting', stage: blockedAt,
-          stage_label: label(blockedAt), escalated_to: null, points_awarded: 0,
-          detail: `Waiting for ${label(blockedAt)} - nobody holds that role yet.`,
-        };
-      }
+      const resolved = resolvedNext;
 
       const nextStageKey = resolved.stage;
       const assignee = resolved.assignee;
@@ -1720,13 +1902,15 @@ async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo
         }
       }
 
-      // If we had to pick somebody outside the submitter's reporting line, say so.
+      // Open to several people: tell every one of them, not none.
       if (resolved.offLine) {
-        await reportChainGap(db, idea,
-          `Idea ${idea.idea_code} is open to every ${label(nextStageKey)} rather than to one `
-          + 'person, because nobody in the reporting line of whoever submitted it holds that role '
-          + 'and more than one person does. Set the Manager field on the people involved and ideas '
-          + 'will go to their own approver.');
+        await notifyHolders(db, resolved.holders, 'Idea Awaiting Your Approval',
+          `Idea ${idea.idea_code} - "${idea.title}" - was approved at ${label(stageKey)} and needs `
+          + `${label(nextStageKey)} approval. Any ${label(nextStageKey)} can act on it.`,
+          ideaId, `Action Required: Idea ${idea.idea_code} awaiting ${label(nextStageKey)} approval`,
+          (h) => `Dear ${h.name},\n\nIdea "${idea.title}" (${idea.idea_code}) was approved at the `
+            + `${label(stageKey)} stage and needs ${label(nextStageKey)} approval. Any `
+            + `${label(nextStageKey)} can take it.\n\nOpen it here: ${ideaLink(ideaId, { forReviewer: true })}`);
       }
 
       await notifySubmitterProgress(db, idea, {
@@ -1767,7 +1951,8 @@ async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo
 
   // stageKey is where this person was standing when they decided - the final stage for a
   // closing approval, or wherever in the chain a rejection came from.
-  await addWorkflow(db, ideaId, user.id, wfAction, comment || null, stageKey);
+  await addWorkflow(db, ideaId, user.id, wfAction,
+    [comment, decision === 'Approved' ? finalNote : ''].filter(Boolean).join(' ') || null, stageKey);
 
   const pts = ({ Approved: POINTS.approved, Implemented: POINTS.implemented })[decision] || 0;
   if (pts > 0) {
@@ -1866,7 +2051,12 @@ export async function reopenRejected(db, user, b) {
       ? rows[0].stage : cfg.first_stage?.stage;
     if (!from) throw new ApiError(409, 'This organisation has no approval path to reopen the idea into.');
 
-    const resolved = await resolveActionableStage(db, cfg, from, idea.submitter_id);
+    let resolved = await resolveActionableStage(db, cfg, from, idea.submitter_id, { ideaId });
+    if (resolved.stranded && resolved.lineManager && cfg.final_stage) {
+      // Rule 6: nobody left in the chain for it - the author's manager takes it.
+      resolved = { ...resolved, stranded: false, stage: cfg.final_stage.stage,
+        assignee: resolved.lineManager };
+    }
     const stage = resolved.stage || from;
     const assignee = resolved.stranded ? null : resolved.assignee;
     const position = cfg.approvers.findIndex((a) => a.stage === stage) + 1;

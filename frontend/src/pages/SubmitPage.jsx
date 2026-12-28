@@ -251,8 +251,12 @@ export default function SubmitPage() {
       if (res.data.success) {
         // A challenge whose deadline has passed is closed, whatever its status column says.
         const today = new Date().toISOString().slice(0, 10);
-        setChallenges((res.data.challenges || []).filter(c => c.status === 'active'
-          && (!c.deadline || String(c.deadline).slice(0, 10) >= today)));
+        const open = (res.data.challenges || []).filter(c => c.status === 'active'
+          && (!c.deadline || String(c.deadline).slice(0, 10) >= today));
+        setChallenges(open);
+        // Arrived from a challenge's "Submit an idea" button: that challenge is pre-selected.
+        const wanted = params.get('challenge');
+        if (wanted && open.some(c => String(c.id) === wanted)) setChallengeId(wanted);
       }
     } catch {}
   }

@@ -13,6 +13,7 @@ import ScreenGuard from '../components/ScreenGuard';
 import Pager, { usePager } from '../components/Pager';
 import QcBadge from '../components/QcBadge';
 import { PageHeader } from '../components/UI';
+import { useLiveRefresh } from '../context/LiveContext';
 
 function EngBadge({ aiScore, avgRating, voteCount, t }) {
   const ei = engagementIndex(aiScore, avgRating, voteCount);
@@ -49,13 +50,19 @@ export default function ReviewQueuePage() {
   const [openRvDecCode,  setOpenRvDecCode]  = useState('');
 
   useEffect(() => { load(); }, []);
+  // Live: new ideas and decisions by others appear within seconds (see LiveContext).
+  useLiveRefresh(() => load(true));
 
-  async function load() {
-    setLoading(true);
-    setError('');
+  async function load(quiet = false) {
+    if (!quiet) { setLoading(true); setError(''); }
     try {
       const res = await ideasApi.reviewQueue();
-      if (res.data.success) { setIdeas(res.data.ideas || []); setChain(res.data.chain || null); setSelected(new Set()); }
+      if (res.data.success) {
+        const list = res.data.ideas || [];
+        setIdeas(list); setChain(res.data.chain || null);
+        // A quiet refresh keeps what you had ticked, minus anything that has left the queue.
+        setSelected(quiet ? (prev) => new Set([...prev].filter((id) => list.some((i) => i.id === id))) : new Set());
+      }
       else setError(res.data.error || t('msg.fail_queue'));
     } catch (e) { setError(errorMessage(e, t('msg.fail_queue'))); }
     setLoading(false);

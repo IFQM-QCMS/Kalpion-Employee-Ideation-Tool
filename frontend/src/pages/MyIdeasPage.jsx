@@ -7,6 +7,7 @@ import IdeaDetailModal from '../components/IdeaDetailModal';
 import QcBadge from '../components/QcBadge';
 import Pager, { usePager } from '../components/Pager';
 import { PageHeader } from '../components/UI';
+import { useLiveRefresh } from '../context/LiveContext';
 
 function EngBadge({ aiScore, avgRating, voteCount, t }) {
   const ei = engagementIndex(aiScore, avgRating, voteCount);
@@ -50,10 +51,10 @@ export default function MyIdeasPage() {
   const pager = usePager(ideas);
 
   useEffect(() => { load(); }, []);
+  useLiveRefresh(() => load(true));
 
-  async function load() {
-    setLoading(true);
-    setError('');
+  async function load(quiet = false) {
+    if (!quiet) { setLoading(true); setError(''); }
     try {
       const res = await ideasApi.my();
       const list = res.data.ideas || [];

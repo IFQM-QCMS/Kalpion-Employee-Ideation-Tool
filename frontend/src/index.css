@@ -2158,3 +2158,92 @@ button.viz-bar-row{cursor:pointer}
 /* Chart captions in sentence case, like every other label in the minimal layer. */
 .viz-figure-lbl,.viz-donut-lbl{text-transform:none;letter-spacing:0}
 .viz-figure-lbl{font-size:11.5px}
+
+/* A status pill that never wraps mid-word (the user list's Active / No phone column broke
+   "Acti-ve" over two lines inside a narrow cell). */
+.pill{
+  display:inline-flex;align-items:center;white-space:nowrap;line-height:1.4;
+  font-size:11px;font-weight:600;padding:2px 9px;border-radius:99px;border:1px solid transparent;
+}
+.pill-warn{background:var(--warning-light);color:var(--warning);border-color:var(--warning-dim)}
+.pill-ok{background:var(--success-light);color:var(--success);border-color:var(--success-dim)}
+.pill-bad{background:var(--danger-light);color:var(--danger);border-color:var(--danger-dim)}
+.pill-info{background:var(--info-light);color:var(--info);border-color:transparent}
+.badge{white-space:nowrap}
+
+/* Approval path editor */
+.ap-flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px 0}
+.ap-step{display:flex;align-items:center}
+.ap-arrow{color:var(--subtle);font-size:18px;padding:0 8px}
+.ap-node{min-width:190px;max-width:240px;padding:10px 12px;border:1px solid var(--border);
+  border-radius:var(--r);background:var(--surface)}
+.ap-start{background:var(--surface-2);display:flex;flex-direction:column;justify-content:center}
+.ap-final{border-color:var(--primary);box-shadow:inset 0 0 0 1px var(--primary)}
+.ap-vacant{border-style:dashed;border-color:var(--warning-dim);background:var(--warning-light)}
+.ap-node-title{font-weight:700;font-size:14px;color:var(--text);margin-top:2px}
+.ap-node-sub{font-size:12px;color:var(--subtle);margin-top:3px;line-height:1.35}
+.ap-vacant .ap-node-sub{color:var(--warning)}
+.ap-step-no{font-size:11px;font-weight:600;color:var(--subtle);text-transform:uppercase;letter-spacing:.03em}
+.ap-icon{border:1px solid var(--border);background:var(--surface);color:var(--text-muted);
+  border-radius:6px;width:24px;height:24px;font-size:12px;line-height:1;cursor:pointer}
+.ap-icon:disabled{opacity:.35;cursor:default}
+.ap-icon:hover:not(:disabled){background:var(--surface-2)}
+.ap-remove:hover:not(:disabled){color:var(--danger);border-color:var(--danger-dim)}
+.ap-preview{background:var(--bg);border:1px dashed var(--border);border-radius:var(--r);padding:12px 14px}
+.ap-preview-row{display:flex;gap:10px;font-size:13px;padding:3px 0;flex-wrap:wrap}
+.ap-preview-who{min-width:190px;color:var(--subtle)}
+
+/* Challenges - cards, a one-line "how it works", open/closed tabs. */
+.tabs-inline{display:flex;gap:6px;flex-wrap:wrap}
+.tab-pill{border:1px solid var(--border);background:var(--surface);color:var(--text-muted);border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;cursor:pointer}
+.tab-pill.active{background:var(--primary);border-color:var(--primary);color:#fff}
+.ch-how{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--text-muted);margin:0 0 12px}
+.ch-how b{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--primary-light);color:var(--primary);font-size:11px;margin-right:6px}
+.ch-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.ch-card{display:flex;flex-direction:column;gap:8px;padding:16px;margin:0}
+.ch-card.ch-closed{opacity:.8}
+.ch-title{font-weight:700;color:var(--heading);font-size:15px;line-height:1.35}
+.ch-desc{font-size:13px;color:var(--text-muted);line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ch-meta{font-size:12px;color:var(--subtle);display:flex;flex-wrap:wrap;gap:4px}
+.ch-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:4px}
+.ch-ideas{border-top:1px solid var(--border);padding-top:8px;display:flex;flex-direction:column;gap:6px}
+.ch-idea-row{display:flex;gap:8px;align-items:center;font-size:13px}
+
+/* Billing - one status line, four facts, one pay box. */
+.bill-status{border-radius:10px;padding:14px 16px;margin-bottom:16px;border:1px solid;line-height:1.55}
+.bill-status-title{font-weight:700;font-size:15px}
+.bill-status-body{font-size:13px;margin-top:2px;opacity:.9}
+.bill-success{background:var(--success-light);color:var(--success);border-color:var(--success)}
+.bill-warning{background:var(--warning-light);color:var(--warning);border-color:var(--warning)}
+.bill-danger{background:var(--danger-light);color:var(--danger);border-color:var(--danger)}
+.bill-info{background:var(--primary-light);color:var(--primary);border-color:var(--primary)}
+.bill-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+.bill-fact{margin:0;padding:14px 16px}
+.bill-fact-label{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--subtle)}
+.bill-fact-value{font-size:19px;font-weight:700;color:var(--heading);margin-top:4px;font-variant-numeric:tabular-nums}
+.bill-fact-sub{font-size:12px;color:var(--text-muted);margin-top:2px}
+
+/* Live indicator + freshly arrived rows. */
+.live-dot{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted)}
+.live-dot i{width:8px;height:8px;border-radius:50%;background:var(--success);box-shadow:0 0 0 0 rgba(16,185,129,.6);animation:livepulse 2s infinite}
+@keyframes livepulse{0%{box-shadow:0 0 0 0 rgba(16,185,129,.55)}70%{box-shadow:0 0 0 8px rgba(16,185,129,0)}100%{box-shadow:0 0 0 0 rgba(16,185,129,0)}}
+.row-fresh{animation:rowfresh 4s ease-out}
+@keyframes rowfresh{from{background:var(--success-light)}to{background:transparent}}
+@media (prefers-reduced-motion: reduce){.live-dot i,.row-fresh{animation:none}}
+
+/* Platform payments */
+.pb-tile.pb-ok .bill-fact-value{color:var(--success)}
+.pb-tile.pb-warn .bill-fact-value{color:var(--warning)}
+.pb-attention{display:flex;flex-direction:column;gap:2px}
+.pb-attention-row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--border)}
+.pb-attention-row:last-child{border-bottom:0}
+.pb-tools summary{cursor:pointer;font-weight:600;color:var(--heading)}
+.pb-tool{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--border);margin-top:10px;flex-wrap:wrap}
+.pb-tool-hint{font-size:12px;color:var(--text-muted);margin-top:2px;max-width:560px;line-height:1.5}
+.pb-explain{font-size:12.5px;color:var(--text-muted);margin-top:8px;line-height:1.55;background:var(--surface-2);border-radius:8px;padding:9px 11px}
+
+/* Plans */
+.pl-price{font-size:22px;font-weight:800;color:var(--heading);font-variant-numeric:tabular-nums}
+.pl-price span{font-size:13px;font-weight:500;color:var(--text-muted)}
+.pl-summary{background:var(--primary-light);color:var(--heading);border-radius:10px;padding:12px 14px;font-size:13.5px;line-height:1.55}
+.pl-summary-split{font-size:12px;color:var(--text-muted);margin-top:4px}

@@ -3845,16 +3845,22 @@ test('an organisation may have only one plant head', async () => {
     `the sitting plant head must be editable - ${JSON.stringify(resave.data)}`);
 });
 
-// The bug behind "the plant head still cannot give final approval sometimes".
-test('an idea waiting for a plant head reaches them once one is appointed', async () => {
+// Rule 5 (ROUTING RULES in ideaService): an idea is never left parked. A stage nobody holds is
+// stepped over; when nothing staffed remains above an approval, that approval is final.
+test('an approval with only vacant stages above it is final - the idea is never parked', async () => {
   const aTok = (await login('admin@orga.test', PASSWORDS.orgaAdmin, 'orga')).token;
-
-  // A chain ending in a role this organisation has nobody for.
   await api('POST', '/api/settings', {
     token: aTok, body: { approval_stages: 'originator,team_lead,executive' },
   });
+  const [ex] = await sql('ifqm_test_a',
+    "SELECT COUNT(*) n FROM ifqm_test_a.users WHERE role='executive' AND status='active'");
+  assert.equal(Number(ex.n), 0, 'this test needs executive to be vacant');
 
   const tl = await makeReviewer('block.tl@orga.test', 'team_lead', '+919812347031', 'WAITTL');
+  const [tlRow] = await sql('ifqm_test_a', "SELECT id FROM ifqm_test_a.users WHERE email='block.tl@orga.test'");
+  const [was] = await sql('ifqm_test_a', "SELECT manager_id FROM ifqm_test_a.users WHERE email='user@orga.test'");
+  await sql('ifqm_test_a', "UPDATE ifqm_test_a.users SET manager_id = ? WHERE email = 'user@orga.test'", [tlRow.id]);
+
   const submitted = await api('POST', '/api/ideas/submit', {
     token: AUSER,
     body: {
@@ -3866,49 +3872,24 @@ test('an idea waiting for a plant head reaches them once one is appointed', asyn
   });
   assert.equal(submitted.data.success, true, JSON.stringify(submitted.data));
   const ideaId = submitted.data.idea_id;
+  let st = await stageOf(ideaId);
+  assert.equal(Number(st.current_reviewer_id), Number(tlRow.id), 'it goes to the author\'s own team lead');
 
   const approved = await api('POST', '/api/ideas/review-action', {
     token: tl, body: { idea_id: ideaId, decision: 'Approved' },
   });
   assert.equal(approved.status, 200, JSON.stringify(approved.data));
 
-  // It waits AT the empty stage, not at the one that just approved it.
-  let st = await stageOf(ideaId);
-  assert.equal(st.current_stage, 'executive',
-    'a blocked idea waits at the stage that is blocking it, not at the stage that '
-    + 'has already approved it - otherwise the repair pass looks at the wrong role');
-  assert.notEqual(st.status, 'Approved',
-    'and it is certainly not approved: nobody gave that approval');
+  st = await stageOf(ideaId);
+  assert.equal(st.status, 'Approved', 'nothing staffed above: the team lead\'s approval is final');
+  assert.equal(st.current_stage, null);
+  const trail = await sql('ifqm_test_a',
+    "SELECT comment FROM ifqm_test_a.idea_workflow WHERE idea_id = ? AND action = 'Approved'", [ideaId]);
+  assert.match(JSON.stringify(trail), /Final approval/i, 'and the record says why it closed there');
 
-  // The team lead is done with it and must not still be holding it.
   const tlQueue = await api('GET', '/api/ideas/review', { token: tl });
-  assert.ok(!(tlQueue.data.ideas || []).some((i) => i.id === ideaId),
-    'the stage that approved it must not keep seeing it');
-
-  // Now somebody is appointed to the empty role.
-  const exec = await makeReviewer('block.exec@orga.test', 'executive', '+919812347032', 'BLKEX');
-
-  const { repairStrandedIdeas } = await import('../src/services/ideaService.js');
-  const { getTenantPool } = await import('../src/database/tenant.js');
-  const pool = getTenantPool({ db_name: 'ifqm_test_a', db_host: config.masterDb.host });
-  const repair = await repairStrandedIdeas(pool);
-  assert.ok(repair.moved >= 1, `the repair pass must re-route it - got ${JSON.stringify(repair)}`);
-
-  st = await stageOf(ideaId);
-  assert.equal(st.current_stage, 'executive');
-  assert.ok(st.current_reviewer_id, 'and it is now assigned to a real person');
-
-  // And that person can finish it.
-  const execQueue = await api('GET', '/api/ideas/review', { token: exec });
-  assert.ok((execQueue.data.ideas || []).some((i) => i.id === ideaId),
-    'the newly appointed approver must see the idea that was waiting for them');
-
-  const closed = await api('POST', '/api/ideas/review-action', {
-    token: exec, body: { idea_id: ideaId, decision: 'Approved' },
-  });
-  assert.equal(closed.status, 200, JSON.stringify(closed.data));
-  st = await stageOf(ideaId);
-  assert.equal(st.status, 'Approved', 'the final stage closes it');
+  assert.ok(!(tlQueue.data.ideas || []).some((i) => i.id === ideaId), 'it has left every queue');
+  await sql('ifqm_test_a', "UPDATE ifqm_test_a.users SET manager_id = ? WHERE email = 'user@orga.test'", [was.manager_id]);
 
   await api('POST', '/api/settings', {
     token: aTok,
@@ -4748,7 +4729,7 @@ test('the rewards pack carries every idea, its chain and its timeline', async ()
   assert.equal(detail.status, 200, JSON.stringify(detail.data));
   assert.ok(detail.data.ideas.length, 'this period has ideas in it');
 
-  const withTrail = detail.data.ideas.find((i) => (i.workflow || []).length > 1);
+  const withTrail = detail.data.ideas.find((i) => (i.workflow || []).some((w) => w.action === 'Approved'));
   assert.ok(withTrail, 'at least one idea has been acted on');
 
   // The full text, not a summary - the pack is read without the app open.
@@ -6249,4 +6230,172 @@ test('GTM-039: an idea left waiting past escalation_days is escalated once, to t
   const told = await sql('ifqm_test_a', "SELECT user_id FROM ifqm_test_a.notifications WHERE idea_id = ? AND title LIKE 'Review %'", [id]);
   assert.ok(told.some((n) => Number(n.user_id) === Number(row.current_reviewer_id)), 'the reviewer is told');
   assert.ok(told.some((n) => Number(n.user_id) === Number(tlRow.manager_id)), 'and so is their manager');
+});
+
+
+/* ---------------------------------------------------------------------------------------------
+ * ROUTING RULES - one test per rule, for every level of the hierarchy (ideaService).
+ * ------------------------------------------------------------------------------------------- */
+const uidOf = async (email) => (await sql('ifqm_test_a',
+  'SELECT id FROM ifqm_test_a.users WHERE email = ?', [email]))[0]?.id;
+const reportsTo = (email, managerId) => sql('ifqm_test_a',
+  'UPDATE ifqm_test_a.users SET manager_id = ? WHERE email = ?', [managerId, email]);
+const ideaBody = (title) => ({
+  title,
+  present_situation: 'Operators walk to the stores for every consumable and lose time each shift.',
+  proposed_solution: 'Keep a small kanban of consumables at each cell and refill it daily.',
+  impact_level: 'Medium', impact_areas: 'Productivity', action: 'submit',
+});
+
+test('routing: a team lead\'s idea starts above Team Lead - never with another team lead', async () => {
+  await api('POST', '/api/settings', {
+    token: AADMIN, body: { approval_stages: 'originator,team_lead,department_manager' },
+  });
+  const tl1 = await makeReviewer('rt.tl1@orga.test', 'team_lead', '+919555123001', 'RTXTL1');
+  const tl2 = await makeReviewer('rt.tl2@orga.test', 'team_lead', '+919555123002', 'RTXTL2');
+  const dm = await makeReviewer('rt.dm@orga.test', 'department_manager', '+919555123003', 'RTXDM');
+  await reportsTo('rt.tl1@orga.test', await uidOf('rt.dm@orga.test'));
+
+  const r = await api('POST', '/api/ideas/submit', { token: tl1, body: ideaBody('Kanban for consumables') });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  const st = await stageOf(r.data.idea_id);
+  assert.equal(st.current_stage, 'department_manager', 'the Team Lead stage is the author\'s own - it is skipped');
+  assert.equal(Number(st.current_reviewer_id), Number(await uidOf('rt.dm@orga.test')),
+    'and it is assigned to a person, not left open');
+
+  const q2 = await api('GET', '/api/ideas/review', { token: tl2 });
+  assert.ok(!(q2.data.ideas || []).some((i) => i.id === r.data.idea_id), 'a fellow team lead never sees it');
+  const qd = await api('GET', '/api/ideas/review', { token: dm });
+  assert.ok((qd.data.ideas || []).some((i) => i.id === r.data.idea_id), 'the department manager does');
+
+  const done = await api('POST', '/api/ideas/review-action', {
+    token: dm, body: { idea_id: r.data.idea_id, decision: 'Approved' } });
+  assert.equal(done.status, 200, JSON.stringify(done.data));
+  assert.equal((await stageOf(r.data.idea_id)).status, 'Approved', 'the last stage closes it');
+});
+
+test('routing: with nobody above them in the chain, an idea goes to the author\'s own manager', async () => {
+  await api('POST', '/api/settings', { token: AADMIN, body: { approval_stages: 'originator,team_lead' } });
+  const tl = await makeReviewer('rt.tl3@orga.test', 'team_lead', '+919555123011', 'RTXTL3');
+  const boss = await makeReviewer('rt.pl@orga.test', 'project_lead', '+919555123012', 'RTXPL');
+  await reportsTo('rt.tl3@orga.test', await uidOf('rt.pl@orga.test'));
+
+  const r = await api('POST', '/api/ideas/submit', { token: tl, body: ideaBody('Shared torque tool rack') });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  const st = await stageOf(r.data.idea_id);
+  assert.equal(Number(st.current_reviewer_id), Number(await uidOf('rt.pl@orga.test')),
+    'it goes to their manager, not to "waiting for Team Lead"');
+
+  const q = await api('GET', '/api/ideas/review', { token: boss });
+  assert.ok((q.data.ideas || []).some((i) => i.id === r.data.idea_id),
+    'the manager sees it even though their role is not in the chain');
+  const done = await api('POST', '/api/ideas/review-action', {
+    token: boss, body: { idea_id: r.data.idea_id, decision: 'Approved' } });
+  assert.equal(done.status, 200, JSON.stringify(done.data));
+  assert.equal((await stageOf(r.data.idea_id)).status, 'Approved', 'and their decision is final');
+});
+
+test('routing: nobody who reports to the author approves their idea; several holders are all told', async () => {
+  await api('POST', '/api/settings', { token: AADMIN, body: { approval_stages: 'originator,team_lead' } });
+  // The author holds no chain role but manages a team lead.
+  const author = await makeReviewer('rt.pl2@orga.test', 'project_lead', '+919555123021', 'RTXPL2');
+  await makeReviewer('rt.tl4@orga.test', 'team_lead', '+919555123022', 'RTXTL4');
+  const authorId = await uidOf('rt.pl2@orga.test');
+  await reportsTo('rt.tl4@orga.test', authorId);
+  await sql('ifqm_test_a', 'UPDATE ifqm_test_a.users SET manager_id = NULL WHERE id = ?', [authorId]);
+
+  const r = await api('POST', '/api/ideas/submit', { token: author, body: ideaBody('Label every gauge') });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  const st = await stageOf(r.data.idea_id);
+  const tl4 = await uidOf('rt.tl4@orga.test');
+  assert.notEqual(Number(st.current_reviewer_id), Number(tl4), 'their own report must not approve it');
+
+  if (!st.current_reviewer_id) {
+    // Open to the other team leads: every one of them is told.
+    const told = await sql('ifqm_test_a',
+      'SELECT DISTINCT user_id FROM ifqm_test_a.notifications WHERE idea_id = ?', [r.data.idea_id]);
+    const ids = told.map((n) => Number(n.user_id));
+    assert.ok(ids.includes(Number(await uidOf('rt.tl1@orga.test'))), 'each eligible team lead is notified');
+    assert.ok(!ids.includes(Number(tl4)), 'the author\'s report is not');
+  }
+});
+
+test('routing: the repair pass lifts an old stuck idea above its author', async () => {
+  await api('POST', '/api/settings', {
+    token: AADMIN, body: { approval_stages: 'originator,team_lead,department_manager' },
+  });
+  // Recreate what the old routing did: a team lead's idea parked at Team Lead with a peer.
+  const tl1 = (await login('rt.tl1@orga.test', 'SeqPass12345', 'orga')).token;
+  const r = await api('POST', '/api/ideas/submit', { token: tl1, body: ideaBody('Colour-code the hoses') });
+  const peer = await uidOf('rt.tl2@orga.test');
+  await sql('ifqm_test_a',
+    "UPDATE ifqm_test_a.ideas SET current_stage = 'team_lead', current_reviewer_id = ? WHERE id = ?",
+    [peer, r.data.idea_id]);
+
+  const { repairStrandedIdeas } = await import('../src/services/ideaService.js');
+  const { getTenantPool } = await import('../src/database/tenant.js');
+  const out = await repairStrandedIdeas(getTenantPool({ db_name: 'ifqm_test_a', db_host: config.masterDb.host }));
+  assert.ok(out.moved >= 1, JSON.stringify(out));
+  const st = await stageOf(r.data.idea_id);
+  assert.equal(st.current_stage, 'department_manager', 'moved up to the stage above the author');
+  assert.equal(Number(st.current_reviewer_id), Number(await uidOf('rt.dm@orga.test')));
+
+  await api('POST', '/api/settings', {
+    token: AADMIN,
+    body: { approval_stages: 'originator,team_lead,immediate_manager,department_manager,plant_head' },
+  });
+});
+
+test('live: the pulse changes when an idea changes, and carries the unread count', async () => {
+  const a = await api('GET', '/api/live/pulse', { token: AUSER });
+  assert.equal(a.status, 200, JSON.stringify(a.data));
+  assert.equal(typeof a.data.stamp, 'string');
+  assert.equal(typeof a.data.unread, 'number');
+  const r = await api('POST', '/api/ideas/submit', { token: AUSER, body: ideaBody('Pulse check idea') });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  const b = await api('GET', '/api/live/pulse', { token: AUSER });
+  assert.notEqual(b.data.stamp, a.data.stamp, 'a new idea moves the stamp');
+  const pa = await api('GET', '/api/live/pulse', { token: PA });
+  // A platform administrator has no organisation; the app never asks, and the API refuses cleanly.
+  assert.ok([200, 403].includes(pa.status), String(pa.status));
+});
+
+test('notifications: list in one pass, counts agree, old idea codes are linked', async () => {
+  const me = await uidOf('user@orga.test');
+  const [idea] = await sql('ifqm_test_a', 'SELECT id, idea_code FROM ifqm_test_a.ideas WHERE idea_code IS NOT NULL LIMIT 1');
+  await sql('ifqm_test_a',
+    `INSERT INTO ifqm_test_a.notifications (user_id, title, message, is_read) VALUES (${me}, 'Legacy', 'About ${idea.idea_code}', 0)`);
+  const res = await api('GET', '/api/notifications', { token: AUSER });
+  assert.equal(res.status, 200);
+  const legacy = res.data.notifications.find((n) => n.title === 'Legacy');
+  assert.equal(Number(legacy.idea_id), Number(idea.id), 'the code in the text is resolved to the idea');
+  const [c] = (await sql('ifqm_test_a', `SELECT SUM(is_read=0) AS u, COUNT(*) AS t FROM ifqm_test_a.notifications WHERE user_id=${me}`));
+  assert.equal(res.data.unread_count, Number(c.u));
+  assert.equal(res.data.total, Number(c.t));
+  const pulse = await api('GET', '/api/live/pulse', { token: AUSER });
+  assert.equal(pulse.data.unread, Number(c.u), 'the bell and the pulse agree');
+});
+
+test('analytics: approval-flow figures, and unscored ideas do not drag the average', async () => {
+  const res = await api('GET', '/api/reports/analytics', { token: AADMIN });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  for (const k of ['waiting', 'departments', 'contributors']) assert.ok(Array.isArray(res.data[k]), k);
+  assert.ok('avg_days' in res.data.decision_speed);
+  const [row] = await sql('ifqm_test_a',
+    "SELECT ROUND(AVG(NULLIF(ai_score,0)),1) AS a FROM ifqm_test_a.ideas WHERE status!='Draft' AND archived_at IS NULL");
+  assert.equal(Number(res.data.score_stats.overall_avg || 0), Number(row.a || 0));
+  const waiting = res.data.waiting.reduce((s, w) => s + w.cnt, 0);
+  const inReview = res.data.status_summary
+    .filter((s) => ['Submitted', 'Under Review'].includes(s.status)).reduce((s, x) => s + Number(x.cnt), 0);
+  assert.equal(waiting, inReview, 'waiting-by-step adds up to the ideas in review');
+});
+
+test('platform: login activity shows organisation sign-ins with the organisation name', async () => {
+  await login('user@orga.test', PASSWORDS.orgaUser, 'orga');
+  const res = await api('GET', '/api/platform/activity?actor_type=all&limit=50', { token: PA });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const row = res.data.activity.find((r) => r.actor_type === 'tenant_user' && r.tenant_id === tenantAId);
+  assert.ok(row, 'an organisation user\'s sign-in is in the feed');
+  assert.ok(row.tenant_name, 'with the organisation\'s name');
+  assert.ok(res.data.last_hour.people >= 1);
 });

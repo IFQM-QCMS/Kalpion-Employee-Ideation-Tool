@@ -61,7 +61,7 @@ function titleFromPath(path) {
 export default function Topbar({ onToggleSidebar, mobile = false }) {
   const { user, logout }                     = useAuth();
   const { t, lang, setLang }                = useLang();
-  const { notifs, unreadCount, total, busy, markAllRead, markOneRead } = useNotif();
+  const { notifs, unreadCount, total, busy, loaded, loading, failed, loadNotifications, markAllRead, markOneRead } = useNotif();
   const { showToast }                        = useToast();
   const navigate  = useNavigate();
   const location  = useLocation();
@@ -79,11 +79,20 @@ export default function Topbar({ onToggleSidebar, mobile = false }) {
   /** Open what a notification is about. */
   function openNotification(n) {
     markOneRead(n.id);
+    setShowNotif(false);
     if (n.idea_id) {
-      setShowNotif(false);
       setNotifIdeaId(null);
       setTimeout(() => setNotifIdeaId(n.idea_id), 20);
     }
+  }
+
+  /* Opening the panel always fetches the latest - it used to show whatever was loaded up to
+     two minutes earlier. */
+  function toggleNotif() {
+    setShowNotif((v) => {
+      if (!v) loadNotifications();
+      return !v;
+    });
   }
 
   const pageTitle = PAGE_TITLES[location.pathname]
@@ -217,14 +226,14 @@ export default function Topbar({ onToggleSidebar, mobile = false }) {
           <div
             id="notif-bell-btn"
             className="notif-bell"
-            onClick={() => setShowNotif(v => !v)}
+            onClick={toggleNotif}
             title={t('topbar.notifications')}
             role="button"
             tabIndex={0}
             aria-label={t('topbar.notifications')}
             aria-haspopup="true"
             aria-expanded={showNotif}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowNotif(v => !v); } }}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNotif(); } }}
             style={{ display:'flex',alignItems:'center',justifyContent:'center' }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -244,7 +253,10 @@ export default function Topbar({ onToggleSidebar, mobile = false }) {
                 display:'flex',justifyContent:'space-between',alignItems:'center',
                 gap:10,flex:'0 0 auto',
               }}>
-                <strong style={{ fontSize:13 }}>{t('notif.header')}</strong>
+                <strong style={{ fontSize:13 }}>
+                  {t('notif.header')}
+                  {loading && loaded && <span className="spinner" style={{ width:12,height:12,marginLeft:8,display:'inline-block',verticalAlign:'middle' }} />}
+                </strong>
                 <button className="btn btn-outline btn-sm"
                   disabled={busy || !unreadCount}
                   onClick={markAllRead}>
@@ -253,8 +265,16 @@ export default function Topbar({ onToggleSidebar, mobile = false }) {
               </div>
 
               <div id="notif-list">
-                {!notifs.length
-                  ? <div className="empty-state">{t('msg.no_notif')}</div>
+                {failed && (
+                  <div className="alert alert-warning" style={{ margin:10,fontSize:12,display:'flex',gap:8,alignItems:'center',justifyContent:'space-between' }}>
+                    <span>{t('notif.load_failed')}</span>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={loadNotifications}>{t('btn.retry')}</button>
+                  </div>
+                )}
+                {!loaded && !failed
+                  ? <div className="empty-state"><div className="spinner"></div></div>
+                  : !notifs.length
+                  ? (!failed && <div className="empty-state">{t('msg.no_notif')}</div>)
                   : notifs.map(n => {
                     // Every notification the server writes carries the idea it is about, so every one of them
                     // can be opened - not just "new idea submitted".

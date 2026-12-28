@@ -5,6 +5,7 @@ import { useLang } from '../context/LangContext';
 import { useToast } from '../context/ToastContext';
 import { usersApi, ideasApi, settingsApi, scoreApi, brandingApi, categoriesApi, integrationApi, errorMessage } from '../services/api';
 import { formatRole, statusBadge, translateStatus, fmtDate } from '../utils/helpers';
+import ApprovalPathEditor from '../components/ApprovalPathEditor';
 import { resetOrgSettings } from '../utils/orgSettings';
 import ReportingLineLookup from '../components/ReportingLineLookup';
 import IdeaDetailModal from '../components/IdeaDetailModal';
@@ -361,34 +362,28 @@ export default function AdminPage() {
                       <td style={{ fontSize:12 }}>{u.department||'-'}</td>
                       <td style={{ fontSize:12,color:'var(--subtle)' }}>{u.manager_name||'-'}</td>
                       <td><strong>{u.points}</strong></td>
-                      <td>
-                        <span style={{ fontSize:10,padding:'1px 8px',borderRadius:99,border:'1px solid',
-                          background:u.status==='inactive'?'var(--danger-light)':'var(--success-light)',
-                          color:u.status==='inactive'?'var(--danger)':'var(--success)',
-                          borderColor:u.status==='inactive'?'var(--danger-dim)':'var(--success-dim)' }}>
-                          {t(u.status==='inactive' ? 'admin.inactive' : 'admin.active')}
-                        </span>
-                        {/* Imported and never signed in yet - a no-email account has no password at all until then. */}
-                        {!!u.must_change_password && (
-                          <div style={{ marginTop:3 }}>
-                            <span title={t('imp.pending_hint')} style={{ fontSize:10,padding:'1px 8px',borderRadius:99,
-                              background:'var(--warning-light)',color:'var(--warning)',border:'1px solid var(--warning-dim)' }}>
-                              {t('imp.pending')}
-                            </span>
-                          </div>
-                        )}
-                        {/* KAL-034: an active account with no phone can sign in but cannot receive an
-                            OTP by SMS - flagged here so an admin notices without opening every row. */}
-                        {u.status !== 'inactive' && !u.phone && (
-                          <div style={{ marginTop:3 }}>
-                            <span title={t('admin.no_phone_hint')} style={{ fontSize:10,padding:'1px 8px',borderRadius:99,
-                              background:'var(--warning-light)',color:'var(--warning)',border:'1px solid var(--warning-dim)' }}>
-                              {t('admin.no_phone')}
-                            </span>
-                          </div>
-                        )}
+                      {/* Badges never break mid-word: each is one unbreakable pill, and the cell
+                          stacks them in a column with room for the longest label. */}
+                      <td style={{ minWidth:110 }}>
+                        <div style={{ display:'flex', flexDirection:'column', alignItems:'flex-start', gap:4 }}>
+                          <span className="pill" style={{
+                            background:u.status==='inactive'?'var(--danger-light)':'var(--success-light)',
+                            color:u.status==='inactive'?'var(--danger)':'var(--success)',
+                            borderColor:u.status==='inactive'?'var(--danger-dim)':'var(--success-dim)' }}>
+                            {t(u.status==='inactive' ? 'admin.inactive' : 'admin.active')}
+                          </span>
+                          {/* Imported and never signed in yet - a no-email account has no password at all until then. */}
+                          {!!u.must_change_password && (
+                            <span className="pill pill-warn" title={t('imp.pending_hint')}>{t('imp.pending')}</span>
+                          )}
+                          {/* KAL-034: an active account with no phone can sign in but cannot receive an
+                              OTP by SMS - flagged here so an admin notices without opening every row. */}
+                          {u.status !== 'inactive' && !u.phone && (
+                            <span className="pill pill-warn" title={t('admin.no_phone_hint')}>{t('admin.no_phone')}</span>
+                          )}
+                        </div>
                       </td>
-                      <td>
+                      <td style={{ whiteSpace:'nowrap' }}>
                         {isProtected
                           ? <span style={{ fontSize:11,color:'var(--subtle)' }}>-</span>
                           : (
@@ -1089,7 +1084,11 @@ function HierarchyTab({ t, showToast, currentUserId }) {
         approval_stages: stages.join(','),
         approval_stage_labels: JSON.stringify(cleanLabels),
       });
-      if (res.data.success) { setWfMsg({ ok:true, text: t('hier.saved') }); showToast(t('hier.saved'),'success'); }
+      if (res.data.success) {
+        const moved = Number(res.data.rerouted?.moved || 0) + Number(res.data.rerouted?.closed || 0);
+        const text = moved ? t('ap.saved_moved', { n: moved }) : t('hier.saved');
+        setWfMsg({ ok:true, text }); showToast(text,'success');
+      }
       else setWfMsg({ ok:false, text: res.data.error || t('admin.settings_failed') });
     } catch { setWfMsg({ ok:false, text: t('msg.server_error') }); }
     setWfSaving(false);
@@ -1156,126 +1155,9 @@ function HierarchyTab({ t, showToast, currentUserId }) {
 
   return (
     <div style={{ marginTop:16 }}>
-      {/* Approval Workflow */}
-      <div className="card" style={{ marginBottom:20 }}>
-        <div className="card-title">{t('hier.approval_title')}</div>
-        <div style={{ fontSize:12,color:'var(--subtle)',marginBottom:14 }}>{t('hier.approval_sub')}</div>
-
-        {/* The chain: add, remove and reorder the steps an idea travels through. */}
-        <div style={{ marginBottom:14 }}>
-          <label style={{ fontWeight:500,marginBottom:6,display:'block' }}>{t('hier.stages_label')}<InfoDot term="approval_stages" /></label>
-          <div style={{ fontSize:11,color:'var(--subtle)',marginBottom:10 }}>{t('hier.stages_hint')}</div>
-
-          {/* Shown before the list, because the fix is usually to change the chain - and somebody who has scrolled past the warning to the save button has already decided. */}
-          {emptyStages.length > 0 && (
-            <div className="alert alert-warning" style={{ fontSize:12,marginBottom:12 }}>
-              {t('hier.gap_warning', {
-                stages: emptyStages.map(k => labels[k]?.trim() || t(`stage.${k}`)).join(', '),
-              })}
-            </div>
-          )}
-
-          <div style={{ display:'flex',flexDirection:'column',gap:6,marginBottom:12 }}>
-            {stages.map((s, i) => {
-              const isOriginator = s === 'originator';
-              const isFinal = !isOriginator && i === stages.length - 1;
-              return (
-                <div key={s} style={{ display:'flex',alignItems:'center',gap:10,padding:'8px 12px',
-                  background:'var(--surface)',border:'1px solid var(--border)',borderRadius:'var(--r)',
-                  borderLeft:`3px solid ${isOriginator ? '#10b981' : isFinal ? '#374151' : 'var(--primary)'}` }}>
-                  <span style={{ fontSize:11,color:'var(--subtle)',minWidth:16,textAlign:'right' }}>{i+1}</span>
-                  <div style={{ flex:1,minWidth:0 }}>
-                    <div style={{ fontSize:13,fontWeight:600,color:'var(--text)' }}>
-                      {/* "only for large companies" used to be appended here. */}
-                      {renaming && !isOriginator ? (
-                        <input
-                          className="form-control"
-                          style={{ maxWidth:230, height:30, fontSize:12.5 }}
-                          value={labels[s] ?? ''}
-                          placeholder={t(`stage.${s}`)}
-                          maxLength={60}
-                          aria-label={`${t('hier.rename_stage')} - ${t(`stage.${s}`)}`}
-                          onChange={e => setLabels(prev => ({ ...prev, [s]: e.target.value }))}
-                        />
-                      ) : (
-                        <>
-                          {labels[s]?.trim() || t(`stage.${s}`)}
-                          {labels[s]?.trim() && (
-                            <span style={{ fontWeight:400,fontSize:11,color:'var(--subtle)' }}>
-                              {' '}({t(`stage.${s}`)})
-                            </span>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    <div style={{ fontSize:11,color:'var(--subtle)',marginTop:2,display:'flex',gap:8,flexWrap:'wrap' }}>
-                      <span>{isOriginator ? t('hier.stage_locked') : isFinal ? t('hier.stage_final') : ''}</span>
-                      {!isOriginator && (
-                        holdersFor(s) === 0
-                          ? <span style={{ color:'var(--danger)',fontWeight:600 }}>
-                              {t('hier.stage_nobody', { role: formatRole(STAGE_ROLE[s], t) })}
-                            </span>
-                          : <span>{t('hier.stage_holders', { n: holdersFor(s) })}</span>
-                      )}
-                    </div>
-                  </div>
-                  {!isOriginator && (
-                    <div style={{ display:'flex',gap:4 }}>
-                      <button type="button" className="btn btn-outline btn-sm" disabled={i <= 1}
-                        onClick={() => moveStage(i, -1)} aria-label="Move up">↑</button>
-                      <button type="button" className="btn btn-outline btn-sm" disabled={i >= stages.length - 1}
-                        onClick={() => moveStage(i, 1)} aria-label="Move down">↓</button>
-                      <button type="button" className="btn btn-sm"
-                        style={{ background:'var(--danger-light)',color:'var(--danger)',border:'1px solid var(--danger-dim)' }}
-                        onClick={() => removeStage(s)}>{t('btn.remove')}</button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Renaming is a mode rather than always-on boxes. */}
-          <div style={{ display:'flex',gap:8,alignItems:'center',marginBottom:12,flexWrap:'wrap' }}>
-            <button type="button" className="btn btn-outline btn-sm"
-              onClick={() => setRenaming(v => !v)}>
-              {renaming ? t('hier.rename_done') : t('hier.rename_stage')}
-            </button>
-            {renaming && (
-              <span style={{ fontSize:11,color:'var(--subtle)' }}>{t('hier.rename_hint')}</span>
-            )}
-          </div>
-
-          {STAGE_OPTIONS.some(s => !stages.includes(s)) ? (
-            <div style={{ display:'flex',gap:8,flexWrap:'wrap',alignItems:'center' }}>
-              <select className="form-control" style={{ width:230 }} value={addStage}
-                onChange={e => setAddStage(e.target.value)}>
-                <option value="">{t('hier.stage_add')}...</option>
-                {STAGE_OPTIONS.filter(s => !stages.includes(s)).map(s => (
-                  <option key={s} value={s}>{t(`stage.${s}`)}</option>
-                ))}
-              </select>
-              <button type="button" className="btn btn-outline btn-sm" disabled={!addStage}
-                onClick={() => appendStage(addStage)}>+ {t('hier.stage_add')}</button>
-            </div>
-          ) : (
-            <div style={{ fontSize:11,color:'var(--subtle)' }}>{t('hier.stage_all_used')}</div>
-          )}
-        </div>
-
-        <div style={{ fontSize:12,background:'var(--bg)',border:'1px dashed var(--border)',borderRadius:'var(--r)',padding:'8px 12px',marginBottom:14 }}>
-          <strong style={{ fontSize:11,textTransform:'uppercase',letterSpacing:.5,color:'var(--subtle)' }}>{t('hier.chain_preview')}<InfoDot term="chain_preview" /></strong>
-          <div style={{ marginTop:4,color:'var(--text)' }}>{chainPreview}</div>
-        </div>
-
-        <div style={{ display:'flex',gap:8,alignItems:'center',flexWrap:'wrap' }}>
-          <button className="btn btn-primary btn-sm" disabled={wfSaving} onClick={saveWorkflow}>
-            {wfSaving ? t('btn.saving') : t('hier.save_workflow')}
-          </button>
-          <button className="btn btn-outline btn-sm" onClick={resetWorkflow}>{t('hier.reset_defaults')}</button>
-          {wfMsg && <span style={{ fontSize:13,color:wfMsg.ok?'var(--success)':'var(--danger)' }}>{wfMsg.text}</span>}
-        </div>
-      </div>
+      {/* Approval path - who approves ideas, in order. One setting for the whole organisation. */}
+      <ApprovalPathEditor t={t} stages={stages} setStages={setStages} labels={labels} setLabels={setLabels}
+        users={users} saving={wfSaving} msg={wfMsg} onSave={saveWorkflow} onReset={resetWorkflow} />
 
       {/* Looking one person up is a different question from reading the whole tree, and it is the one that gets asked. */}
       <ReportingLineLookup />

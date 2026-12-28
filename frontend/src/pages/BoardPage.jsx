@@ -10,6 +10,7 @@ import QcBadge from '../components/QcBadge';
 import VoteWidget from '../components/VoteWidget';
 import Pager, { usePager } from '../components/Pager';
 import { PageHeader } from '../components/UI';
+import { useLiveRefresh } from '../context/LiveContext';
 
 export default function BoardPage() {
   const { user }      = useAuth();
@@ -23,10 +24,10 @@ export default function BoardPage() {
   const pager = usePager(ideas);
 
   useEffect(() => { load(); }, [sort]);
+  useLiveRefresh(() => load(true));
 
-  async function load() {
-    setLoading(true);
-    setError('');
+  async function load(quiet = false) {
+    if (!quiet) { setLoading(true); setError(''); }
     try {
       const res = await votesApi.board({ sort });
       if (res.data.success) setIdeas(res.data.ideas || []);

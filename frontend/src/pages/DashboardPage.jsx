@@ -6,6 +6,7 @@ import { ideasApi, errorMessage } from '../services/api';
 import { actionLabel, timeAgo, isPrivileged, translateStatus, cleanComment } from '../utils/helpers';
 import { ChartCard, Donut, Legend, STATUS_COLORS, STATUS_ORDER, fmtNum, pct } from '../components/Charts';
 import { PageHeader, StatTile, EmptyState } from '../components/UI';
+import { useLiveRefresh } from '../context/LiveContext';
 
 // Timeline dot tone per workflow action.
 const ACTION_TONE = {
@@ -23,10 +24,10 @@ export default function DashboardPage() {
   const [error, setError] = useState('');
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  useLiveRefresh(() => load(true));
 
-  async function load() {
-    setLoading(true);
-    setError('');
+  async function load(quiet = false) {
+    if (!quiet) { setLoading(true); setError(''); }
     try {
       const res = await ideasApi.dashboard();
       setData(res.data);

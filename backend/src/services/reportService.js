@@ -5,17 +5,26 @@
 import logger from '../utils/logger.js';
 
 // analytics (JSON)
+/*
+ * Accuracy rules, so these figures agree with the lists people compare them against:
+ *  - archived ideas are left out, as every list (All ideas, the review queue, the board) does;
+ *  - a score of 0 means "not scored yet", so it is excluded from every average - it used to
+ *    drag the average down while the score bands already ignored it.
+ */
+const LIVE = "status != 'Draft' AND archived_at IS NULL";
+
 export async function analytics(db) {
   const [trend] = await db.query(
     `SELECT DATE_FORMAT(submitted_at,'%Y-%m') AS month,
             COUNT(*) AS total,
             SUM(CASE WHEN status='Implemented' THEN 1 ELSE 0 END) AS implemented,
-            ROUND(AVG(ai_score), 1) AS avg_score
-     FROM ideas WHERE submitted_at IS NOT NULL AND status != 'Draft'
+            SUM(CASE WHEN status IN ('Approved','Implemented') THEN 1 ELSE 0 END) AS approved,
+            ROUND(AVG(NULLIF(ai_score, 0)), 1) AS avg_score
+     FROM ideas WHERE submitted_at IS NOT NULL AND ${LIVE}
      GROUP BY month ORDER BY month DESC LIMIT 12`
   );
 
-  const [impactRaw] = await db.query("SELECT impact_areas FROM ideas WHERE impact_areas IS NOT NULL AND status != 'Draft'");
+  const [impactRaw] = await db.query(`SELECT impact_areas FROM ideas WHERE impact_areas IS NOT NULL AND ${LIVE}`);
   const counts = {};
   for (const row of impactRaw) {
     for (const area of String(row.impact_areas).split(',')) {
@@ -23,20 +32,19 @@ export async function analytics(db) {
       if (a) counts[a] = (counts[a] || 0) + 1;
     }
   }
-  // arsort - order by count descending.
   const impactDistribution = Object.fromEntries(
     Object.entries(counts).sort((a, b) => b[1] - a[1])
   );
 
-  const [statusSummary] = await db.query("SELECT status, COUNT(*) AS cnt FROM ideas WHERE status != 'Draft' GROUP BY status");
+  const [statusSummary] = await db.query(`SELECT status, COUNT(*) AS cnt FROM ideas WHERE ${LIVE} GROUP BY status`);
 
   const [scoreRows] = await db.query(
     `SELECT
         SUM(CASE WHEN ai_score >= 75 THEN 1 ELSE 0 END) AS high_quality,
         SUM(CASE WHEN ai_score >= 50 AND ai_score < 75 THEN 1 ELSE 0 END) AS medium_quality,
         SUM(CASE WHEN ai_score > 0 AND ai_score < 50 THEN 1 ELSE 0 END) AS low_quality,
-        ROUND(AVG(CASE WHEN status != 'Draft' THEN ai_score ELSE NULL END), 1) AS overall_avg
-     FROM ideas WHERE status != 'Draft'`
+        ROUND(AVG(NULLIF(ai_score, 0)), 1) AS overall_avg
+     FROM ideas WHERE ${LIVE}`
   );
 
   // MOM §22 defines Implementation Rate and Implementation Velocity in terms of ideas
@@ -48,14 +56,59 @@ export async function analytics(db) {
          SUM(qcms_push_status IN ('imported','duplicate')) AS pushed,
          SUM(qcms_push_status IN ('imported','duplicate')
              AND qcms_pushed_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)) AS pushed_30d
-       FROM ideas WHERE status != 'Draft'`
+       FROM ideas WHERE ${LIVE}`
     );
     qcms = { pushed: Number(row.pushed) || 0, pushed_30d: Number(row.pushed_30d) || 0 };
   } catch (e) {
-    // The columns predate migration 007 on an un-migrated tenant. A missing figure reads as
-    // zero rather than blanking the whole dashboard.
     logger.warn('analytics: OctaQube counters unavailable', e.message);
   }
+
+  // The approval flow: what is waiting, where, and for how long - and how fast decisions come.
+  const safe = async (sql) => { try { const [r] = await db.query(sql); return r; } catch (e) { logger.warn('analytics', e.message); return []; } };
+  const waiting = await safe(
+    `SELECT COALESCE(i.current_stage, '') AS stage,
+            COUNT(*) AS cnt,
+            SUM(TIMESTAMPDIFF(DAY, COALESCE(lw.last_at, i.submitted_at), NOW()) > 7) AS over_7d,
+            ROUND(AVG(TIMESTAMPDIFF(HOUR, COALESCE(lw.last_at, i.submitted_at), NOW())) / 24, 1) AS avg_days
+       FROM ideas i
+       LEFT JOIN (SELECT idea_id, MAX(created_at) AS last_at FROM idea_workflow
+                   WHERE action IN ('Submitted','Approved','Resubmitted','Reopened') GROUP BY idea_id) lw
+              ON lw.idea_id = i.id
+      WHERE i.status IN ('Submitted','Under Review') AND i.archived_at IS NULL
+      GROUP BY COALESCE(i.current_stage, '')
+      ORDER BY cnt DESC`
+  );
+  const [speed] = await safe(
+    `SELECT ROUND(AVG(TIMESTAMPDIFF(HOUR, i.submitted_at, d.decided_at)) / 24, 1) AS avg_days,
+            COUNT(*) AS decided
+       FROM ideas i
+       JOIN (SELECT idea_id, MAX(created_at) AS decided_at FROM idea_workflow
+              WHERE action IN ('Approved','Rejected') GROUP BY idea_id) d ON d.idea_id = i.id
+      WHERE i.status IN ('Approved','Rejected','Implemented') AND i.archived_at IS NULL
+        AND i.submitted_at IS NOT NULL
+        -- submitted_at moves on a resubmission; a decision older than it belongs to an earlier
+        -- round and would read as negative time.
+        AND d.decided_at >= i.submitted_at
+        AND d.decided_at >= DATE_SUB(NOW(), INTERVAL 90 DAY)`
+  );
+  const departments = await safe(
+    `SELECT COALESCE(NULLIF(TRIM(u.department), ''), '-') AS department,
+            COUNT(*) AS total,
+            SUM(i.status IN ('Approved','Implemented')) AS approved,
+            SUM(i.status = 'Implemented') AS implemented
+       FROM ideas i JOIN users u ON u.id = i.submitter_id
+      WHERE i.${LIVE.replace(/ AND /, ' AND i.')}
+      GROUP BY COALESCE(NULLIF(TRIM(u.department), ''), '-')
+      ORDER BY total DESC LIMIT 10`
+  );
+  const contributors = await safe(
+    `SELECT u.name, COALESCE(u.department, '') AS department,
+            COUNT(*) AS total, SUM(i.status IN ('Approved','Implemented')) AS approved
+       FROM ideas i JOIN users u ON u.id = i.submitter_id
+      WHERE i.${LIVE.replace(/ AND /, ' AND i.')}
+      GROUP BY u.id, u.name, u.department
+      ORDER BY total DESC, approved DESC LIMIT 5`
+  );
 
   return {
     success: true,
@@ -64,6 +117,11 @@ export async function analytics(db) {
     status_summary: statusSummary,
     score_stats: scoreRows[0] || {},
     qcms,
+    waiting: waiting.map((w) => ({ stage: w.stage, cnt: Number(w.cnt) || 0, over_7d: Number(w.over_7d) || 0, avg_days: w.avg_days == null ? null : Number(w.avg_days) })),
+    decision_speed: { avg_days: speed?.avg_days == null ? null : Number(speed.avg_days), decided_90d: Number(speed?.decided) || 0 },
+    departments: departments.map((d) => ({ department: d.department, total: Number(d.total) || 0, approved: Number(d.approved) || 0, implemented: Number(d.implemented) || 0 })),
+    contributors: contributors.map((c) => ({ name: c.name, department: c.department, total: Number(c.total) || 0, approved: Number(c.approved) || 0 })),
+    generated_at: new Date().toISOString(),
   };
 }
 

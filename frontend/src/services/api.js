@@ -194,6 +194,11 @@ export const leaderboardApi = {
 };
 
 // Notifications
+/** One cheap 'has anything changed?' check, shared by every live screen. See LiveContext. */
+export const liveApi = {
+  pulse: () => api.get('/live/pulse'),
+};
+
 export const notifApi = {
   list: () => api.get('/notifications'),
   // No argument means "mark every one read", including any beyond the page the panel is
@@ -299,6 +304,7 @@ export const integrationApi = {
 // Challenges
 export const challengesApi = {
   list: () => api.get('/challenges'),
+  get: (id) => api.get(`/challenges/${id}`),
   create: (data) => api.post('/challenges', data),
   update: (data) => api.put(`/challenges/${data.id}`, data),
   delete: (id) => api.delete(`/challenges/${id}`),

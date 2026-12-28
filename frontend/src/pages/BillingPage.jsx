@@ -6,7 +6,12 @@ import { settingsApi } from '../services/api';
 import { fmtDate, fmtDateTime } from '../utils/helpers';
 import { PageHeader } from '../components/UI';
 
-// The organisation's own billing page.
+/*
+ * The organisation's own billing page, rebuilt around the three questions an admin actually
+ * has: "are we OK?", "what do we pay and when?", and "how do I pay?". The answer to the first
+ * is one coloured line at the top; the second is three plain facts; the third is one button with
+ * the amount on it. Payment history and plan changes sit below in plain words.
+ */
 
 const money = (paise) => `₹${(Number(paise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`;
 const RZP_SRC = 'https://checkout.razorpay.com/v1/checkout.js';
@@ -21,6 +26,13 @@ function loadRazorpay() {
     document.body.appendChild(s);
   });
 }
+
+const EVENT_LABEL = {
+  plan_assigned: 'bill.ev_plan_assigned', plan_changed: 'bill.ev_plan_changed',
+  trial_extended: 'bill.ev_trial_ext', trial_shortened: 'bill.ev_trial_short',
+  marked_paid: 'bill.ev_payment', reinstated: 'bill.ev_unblocked',
+  lapsed: 'bill.ev_lapsed', put_on_hold: 'bill.ev_blocked',
+};
 
 export default function BillingPage() {
   const { t } = useLang();
@@ -61,8 +73,7 @@ export default function BillingPage() {
         description: `${order.plan?.name || ''} × ${order.periods}`,
         order_id: order.order_id,
         prefill: { name: user?.name, email: user?.email },
-        // Razorpay renders its own window and cannot read our CSS variables, so the brand colour
-        // has to be handed over literally.
+        // Razorpay renders its own window and cannot read our CSS variables.
         theme: { color: '#1a5299' },
         // Verified server-side against the signature. Nothing is extended on the strength of the
         // browser saying it went through.
@@ -97,116 +108,120 @@ export default function BillingPage() {
     return (<><PageHeader title={t('bill.title')} subtitle={t('bill.sub')} /><div className="card"><div className="empty-state">{t('bill.none')}</div></div></>);
   }
 
-  // Three different messages, because they call for three different actions.
-  const banner = sub.blocked
+  // One line that answers "are we OK?", in the colour of the answer.
+  const status = !plan && !sub.blocked && !sub.in_grace
+    ? { tone: 'info', title: t('bill.s_no_plan'), body: '' }
+    : sub.blocked
     ? { tone: 'danger', title: t('bill.b_held'), body: t('bill.b_held_body') }
     : sub.in_grace
-      ? { tone: 'danger', title: t('bill.b_overdue', { n: sub.grace_days_left }),
-        body: t('bill.b_overdue_body', { n: sub.grace_days_left }) }
-      : sub.days_left !== null && sub.days_left <= 7
-        ? { tone: 'warning', title: t('bill.b_soon', { n: sub.days_left }),
-          body: t('bill.b_soon_body') }
-        : null;
+      ? { tone: 'danger', title: t('bill.b_overdue', { n: sub.grace_days_left }), body: t('bill.b_overdue_body', { n: sub.grace_days_left }) }
+      : sub.state === 'exempt'
+        ? { tone: 'success', title: sub.label, body: t('bill.s_exempt_body') }
+        : sub.days_left !== null && sub.days_left <= 7
+          ? { tone: 'warning', title: t('bill.b_soon', { n: sub.days_left }), body: t('bill.b_soon_body') }
+          : sub.state === 'trial'
+            ? { tone: 'info', title: sub.days_left == null ? sub.label : t('bill.s_trial', { n: sub.days_left }), body: sub.ends_at ? t('bill.s_trial_body', { date: fmtDate(sub.ends_at) }) : '' }
+            : { tone: 'success', title: t('bill.s_ok'), body: sub.ends_at ? t('bill.s_ok_body', { date: fmtDate(sub.ends_at), n: sub.days_left }) : '' };
+
+  const isLifetime = plan?.is_lifetime || sub.state === 'exempt';
+  const unit = plan ? Number(plan.total_rupees) * 100 : 0;
+  const PERIOD_CHOICES = plan?.billing_cycle === 'monthly' ? [1, 3, 6, 12] : [1, 2, 3];
 
   return (
     <>
       <PageHeader title={t('bill.title')} subtitle={t('bill.sub')} />
 
-      {banner && (
-        <div style={{
-          background: `var(--${banner.tone}-light)`, color: `var(--${banner.tone})`,
-          border: `1px solid var(--${banner.tone})`, borderRadius: 8,
-          padding: '13px 15px', marginBottom: 16, lineHeight: 1.6,
-        }}>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>{banner.title}</div>
-          <div style={{ fontSize: 12.5, marginTop: 3 }}>{banner.body}</div>
-        </div>
+      <div className={`bill-status bill-${status.tone}`}>
+        <div className="bill-status-title">{status.title}</div>
+        {status.body && <div className="bill-status-body">{status.body}</div>}
+      </div>
+
+      {!plan ? (
+        <div className="card"><div style={{ fontSize: 13, color: 'var(--subtle)', lineHeight: 1.6 }}>{t('bill.no_plan')}</div></div>
+      ) : (
+        <>
+          <div className="bill-facts">
+            <div className="card bill-fact">
+              <div className="bill-fact-label">{t('bill.plan_lbl')}</div>
+              <div className="bill-fact-value">{plan.name}</div>
+              <div className="bill-fact-sub">{plan.cycle_label}</div>
+            </div>
+            <div className="card bill-fact">
+              <div className="bill-fact-label">{plan.is_payg ? t('bill.rate_lbl') : t('bill.amount_lbl')}</div>
+              <div className="bill-fact-value">{money(unit)}</div>
+              <div className="bill-fact-sub">
+                {plan.is_payg ? plan.unit_label : ''}{' '}
+                {Number(plan.gst_percent) > 0 ? t('bill.incl_gst', { gst: plan.gst_percent }) : t('bill.no_gst')}
+              </div>
+            </div>
+            <div className="card bill-fact">
+              <div className="bill-fact-label">{isLifetime ? t('bill.validity') : t('bill.due')}</div>
+              <div className="bill-fact-value">{isLifetime ? t('bill.never_expires') : (sub.ends_at ? fmtDate(sub.ends_at) : '-')}</div>
+              <div className="bill-fact-sub">{!isLifetime && sub.days_left != null ? t('bill.n_days_left', { n: sub.days_left }) : ''}</div>
+            </div>
+            <div className="card bill-fact">
+              <div className="bill-fact-label">{t('bill.users_lbl')}</div>
+              <div className="bill-fact-value">{plan.max_users_label === 'Unlimited' ? t('bill.unlimited') : plan.max_users_label}</div>
+              <div className="bill-fact-sub">{t('bill.users_sub')}</div>
+            </div>
+          </div>
+
+          {!isLifetime && !plan.is_payg && (
+            <div className="card">
+              <div className="card-title">{t('bill.pay_title')}</div>
+              {!canPay ? (
+                <div style={{ fontSize: 13, color: 'var(--subtle)' }}>{t('bill.admin_only')}</div>
+              ) : !gw.enabled ? (
+                <div style={{ fontSize: 13, color: 'var(--subtle)', lineHeight: 1.6 }}>{t('bill.no_gateway')}</div>
+              ) : (
+                <>
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 10 }}>{t('bill.pay_how_long')}</div>
+                  <div className="tabs-inline" style={{ marginBottom: 14 }}>
+                    {PERIOD_CHOICES.map((n) => (
+                      <button key={n} type="button" className={`tab-pill ${periods === n ? 'active' : ''}`} onClick={() => setPeriods(n)}>
+                        {t('bill.n_cycles', { n, cycle: plan.cycle_label })}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button className="btn btn-primary" disabled={busy} onClick={pay}>
+                      {busy ? t('bill.opening') : t('bill.pay', { amount: money(unit * periods) })}
+                    </button>
+                    {gw.mode === 'test' && <span className="badge badge-review">{t('bill.test_mode')}</span>}
+                    <span style={{ fontSize: 12, color: 'var(--subtle)' }}>{t('bill.pay_note')}</span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {plan.is_payg && sub.usage?.length > 0 && (
+            <div className="card">
+              <div className="card-title">{t('bill.usage_title')}</div>
+              <table className="data-table">
+                <thead><tr><th>{t('bill.h_month')}</th><th>{t('bill.h_active_users')}</th><th>{t('bill.h_amount')}</th></tr></thead>
+                <tbody>
+                  {sub.usage.slice(0, 6).map((u) => (
+                    <tr key={u.period}>
+                      <td>{u.period}{u.open ? ` (${t('bill.so_far')})` : ''}</td>
+                      <td>{u.active_users ?? '-'}</td>
+                      <td>{u.amount_paise != null ? money(u.amount_paise) : '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
 
       <div className="card">
-        <div className="card-title">{t('bill.current')}</div>
-        {!plan ? (
-          <div style={{ fontSize: 13, color: 'var(--subtle)', lineHeight: 1.6 }}>{t('bill.no_plan')}</div>
+        <div className="card-title">{t('bill.history')}</div>
+        {!data.payments?.length ? (
+          <div style={{ fontSize: 13, color: 'var(--subtle)' }}>{t('bill.no_payments')}</div>
         ) : (
-          <>
-            {/* A table, not four figures floating in a row. */}
-            <table className="table" style={{ marginBottom: 18 }}>
-              <tbody>
-                <tr>
-                  <td style={{ color: 'var(--subtle)', width: '42%' }}>{t('bill.plan_lbl')}</td>
-                  <td style={{ fontWeight: 700, color: 'var(--heading)' }}>
-                    {plan.name}
-                    <span style={{ fontWeight: 500, color: 'var(--subtle)', marginLeft: 8, fontSize: 12.5 }}>
-                      {plan.cycle_label}
-                    </span>
-                  </td>
-                </tr>
-                <tr>
-                  <td style={{ color: 'var(--subtle)' }}>{t('bill.amount_lbl')}</td>
-                  <td>
-                    {/* The figure shown is the one the Pay button charges. */}
-                    <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                      {money(plan.total_rupees * 100)}
-                    </span>
-                    <span style={{ color: 'var(--subtle)', marginLeft: 8, fontSize: 12.5 }}>
-                      {Number(plan.gst_percent) > 0
-                        ? t('bill.incl_gst', { gst: plan.gst_percent })
-                        : t('bill.no_gst')}
-                    </span>
-                  </td>
-                </tr>
-                <tr>
-                  <td style={{ color: 'var(--subtle)' }}>{t('bill.days_left')}</td>
-                  <td style={{ fontWeight: 700 }}>{sub.days_left ?? '-'}</td>
-                </tr>
-                <tr>
-                  <td style={{ color: 'var(--subtle)' }}>{t('bill.due')}</td>
-                  <td style={{ fontWeight: 600 }}>{sub.ends_at ? fmtDate(sub.ends_at) : '-'}</td>
-                </tr>
-              </tbody>
-            </table>
-
-            {canPay && gw.enabled && (
-              <div style={{
-                display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap',
-                borderTop: '1px solid var(--border)', paddingTop: 16,
-              }}>
-                <label style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{t('bill.periods')}</label>
-                <input className="form-control" type="number" min="1" max="24" value={periods}
-                  style={{ maxWidth: 90 }} onChange={(e) => setPeriods(Number(e.target.value) || 1)} />
-                <button className="btn btn-primary" disabled={busy} onClick={pay}>
-                  {busy ? t('bill.opening') : t('bill.pay', { amount: money((plan.total_rupees * 100) * periods) })}
-                </button>
-                {gw.mode === 'test' && (
-                  <span className="badge badge-review">{t('bill.test_mode')}</span>
-                )}
-              </div>
-            )}
-            {canPay && !gw.enabled && (
-              <div style={{
-                borderTop: '1px solid var(--border)', paddingTop: 16,
-                fontSize: 12.5, color: 'var(--subtle)', lineHeight: 1.6,
-              }}>
-                {t('bill.no_gateway')}
-              </div>
-            )}
-            {!canPay && (
-              <div style={{
-                borderTop: '1px solid var(--border)', paddingTop: 16,
-                fontSize: 12.5, color: 'var(--subtle)',
-              }}>
-                {t('bill.admin_only')}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      {data.payments?.length > 0 && (
-        <div className="card">
-          <div className="card-title">{t('bill.history')}</div>
           <div style={{ overflowX: 'auto' }}>
-            <table className="data-table" style={{ minWidth: 640 }}>
+            <table className="data-table" style={{ minWidth: 560 }}>
               <thead>
                 <tr>
                   <th>{t('bill.h_when')}</th><th>{t('bill.h_amount')}</th>
@@ -221,9 +236,8 @@ export default function BillingPage() {
                     <td style={{ fontVariantNumeric: 'tabular-nums' }}>{money(p.amount_paise)}</td>
                     <td>{p.periods}</td>
                     <td>
-                      <span className={`badge ${p.status === 'paid' ? 'badge-approved'
-                        : p.status === 'failed' ? 'badge-rejected' : 'badge-draft'}`}>
-                        {p.status}
+                      <span className={`pill ${p.status === 'paid' ? 'pill-ok' : p.status === 'failed' ? 'pill-bad' : 'pill-info'}`}>
+                        {p.status === 'paid' ? t('bill.st_paid') : p.status === 'failed' ? t('bill.st_failed') : t('bill.st_pending')}
                       </span>
                     </td>
                     <td style={{ fontSize: 11 }}><code>{p.payment_ref || p.order_ref || '-'}</code></td>
@@ -232,22 +246,20 @@ export default function BillingPage() {
               </tbody>
             </table>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {data.events?.length > 0 && (
         <div className="card">
           <div className="card-title">{t('bill.changes')}</div>
           <div style={{ display: 'grid', gap: 8 }}>
             {data.events.slice(0, 10).map((e) => (
-              <div key={e.id} style={{ display: 'flex', gap: 10, fontSize: 12.5, alignItems: 'baseline' }}>
-                <span style={{ color: 'var(--subtle)', whiteSpace: 'nowrap', minWidth: 130 }}>
-                  {fmtDateTime(e.created_at)}
+              <div key={e.id} style={{ display: 'flex', gap: 10, fontSize: 12.5, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <span style={{ color: 'var(--subtle)', whiteSpace: 'nowrap', minWidth: 130 }}>{fmtDateTime(e.created_at)}</span>
+                <span style={{ fontWeight: 600 }}>
+                  {EVENT_LABEL[e.event] ? t(EVENT_LABEL[e.event]) : String(e.event).replace(/_/g, ' ')}
                 </span>
-                <span style={{ fontWeight: 600 }}>{String(e.event).replace(/_/g, ' ')}</span>
-                <span style={{ color: 'var(--text-muted)' }}>
-                  {e.to_plan_name || e.note || ''}
-                </span>
+                <span style={{ color: 'var(--text-muted)' }}>{e.to_plan_name || e.note || ''}</span>
               </div>
             ))}
           </div>

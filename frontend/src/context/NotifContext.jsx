@@ -1,45 +1,72 @@
-import { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import { notifApi } from '../services/api';
 import { useAuth } from './AuthContext';
+import { useLive } from './LiveContext';
 
 const NotifContext = createContext(null);
 
+/*
+ * The bell. What went wrong before, and what this does instead:
+ *  - it refreshed only every two minutes, so a new notification could take two minutes to
+ *    appear and opening the panel showed whatever was fetched last. It now follows the live
+ *    pulse (a new notification or a change in the unread count reloads it within seconds) and
+ *    reloads whenever the panel is opened;
+ *  - before the first load finished, the panel said "No notifications" - it now says loading;
+ *  - a failed load was swallowed and the old list stayed up as if current - it now says so
+ *    and offers a retry.
+ */
 export function NotifProvider({ children }) {
   const { user } = useAuth();
+  const live = useLive();
   const [notifs, setNotifs] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [total, setTotal] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const seq = useRef(0);
+
+  const enabled = !!user && user.role !== 'platform_admin';
 
   const loadNotifications = useCallback(async () => {
     // A platform administrator belongs to no organisation, so this endpoint has no database to
     // answer from and correctly refuses.
-    if (!user || user.role === 'platform_admin') return;
+    if (!enabled) return;
+    const mine = ++seq.current;          // only the newest response is applied
+    setLoading(true);
     try {
       const res = await notifApi.list();
+      if (mine !== seq.current) return;
       if (res.data.success) {
         setNotifs(res.data.notifications || []);
         setUnreadCount(res.data.unread_count || 0);
         setTotal(res.data.total ?? (res.data.notifications || []).length);
+        setFailed(false);
+        setLoaded(true);
+      } else {
+        setFailed(true);
       }
-    } catch { /* ignore */ }
-  }, [user]);
+    } catch {
+      if (mine === seq.current) setFailed(true);
+    } finally {
+      if (mine === seq.current) setLoading(false);
+    }
+  }, [enabled]);
 
-  // Poll every two minutes
+  // Reset on sign-out / account switch, so one person never sees another's list.
   useEffect(() => {
-    if (!user || user.role === 'platform_admin') return;
-    loadNotifications();
-    // Notifications kept polling in every background tab, for every signed-in person, all day.
-    const interval = setInterval(loadNotifications, 120000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') loadNotifications();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [user, loadNotifications]);
+    setNotifs([]); setUnreadCount(0); setTotal(0); setLoaded(false); setFailed(false);
+    if (enabled) loadNotifications();
+  }, [user?.id, enabled, loadNotifications]);
+
+  // Follow the live pulse: a new notification, or the unread count changing elsewhere (another
+  // tab, another device), reloads the list.
+  useEffect(() => {
+    if (!enabled || !live.stamp) return;
+    if (live.notifMax !== (notifs[0]?.id ?? 0) || live.unread !== unreadCount) loadNotifications();
+    // Only the pulse values trigger this; the list itself is compared, not depended on.
+  }, [live.notifMax, live.unread]);
 
   /** Mark everything read. */
   const markAllRead = useCallback(async () => {
@@ -50,10 +77,8 @@ export function NotifProvider({ children }) {
     setUnreadCount(0);
     try {
       await notifApi.markRead();       // no ids = all, including older ones
-      await loadNotifications();       // confirm against the server
-    } catch {
-      await loadNotifications();       // put the true state back on failure
-    }
+    } catch { /* the reload below puts the true state back */ }
+    await loadNotifications();
     setBusy(false);
   }, [busy, loadNotifications]);
 
@@ -68,7 +93,7 @@ export function NotifProvider({ children }) {
 
   return (
     <NotifContext.Provider value={{
-      notifs, unreadCount, total, busy,
+      notifs, unreadCount, total, busy, loaded, loading, failed,
       loadNotifications, markAllRead, markOneRead,
     }}>
       {children}

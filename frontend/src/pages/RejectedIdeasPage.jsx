@@ -5,6 +5,7 @@ import { impactBadge, translateImpact, fmtDate } from '../utils/helpers';
 import IdeaDetailModal from '../components/IdeaDetailModal';
 import ScreenGuard from '../components/ScreenGuard';
 import { PageHeader } from '../components/UI';
+import { useLiveRefresh } from '../context/LiveContext';
 
 // Rejected ideas - MOM §13.5 / §14.1.
 export default function RejectedIdeasPage() {
@@ -15,6 +16,7 @@ export default function RejectedIdeasPage() {
   const [search, setSearch] = useState('');
 
   useEffect(() => { load(); }, [search]);
+  useLiveRefresh(() => load());
 
   async function load() {
     try {

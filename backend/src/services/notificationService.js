@@ -18,27 +18,32 @@ export async function list(db, user, { limit } = {}) {
     [user.id]
   );
 
+  // Older notifications carry the idea only as a code in their text. Resolve them all in ONE
+  // query (this used to be a lookup and an update per notification - up to 100 round trips
+  // every time the bell opened, which is what made the panel slow to appear).
+  const wanted = new Map();
   for (const item of notifs) {
-    if (!item.idea_id) {
-      const codeMatch = String(item.message ?? '').match(IDEA_CODE_RE) || String(item.title ?? '').match(IDEA_CODE_RE);
-      if (codeMatch) {
-        const [rows] = await db.execute('SELECT id FROM ideas WHERE idea_code = ? LIMIT 1', [codeMatch[0]]);
-        const found = rows[0]?.id;
-        if (found) {
-          item.idea_id = Number(found);
-          await db.execute('UPDATE notifications SET idea_id=? WHERE id=?', [found, item.id]);
-        }
+    if (item.idea_id) continue;
+    const m = String(item.message ?? '').match(IDEA_CODE_RE) || String(item.title ?? '').match(IDEA_CODE_RE);
+    if (m) wanted.set(item.id, m[0]);
+  }
+  if (wanted.size) {
+    const codes = [...new Set(wanted.values())];
+    const [rows] = await db.execute(
+      `SELECT id, idea_code FROM ideas WHERE idea_code IN (${codes.map(() => '?').join(',')})`, codes);
+    const byCode = new Map(rows.map((r) => [r.idea_code, Number(r.id)]));
+    for (const item of notifs) {
+      const found = byCode.get(wanted.get(item.id));
+      if (found) {
+        item.idea_id = found;
+        db.execute('UPDATE notifications SET idea_id=? WHERE id=?', [found, item.id]).catch(() => {});
       }
     }
   }
 
-  // Counted in the database, not by filtering the page above.
-  const [[{ unread }]] = await db.execute(
-    'SELECT COUNT(*) AS unread FROM notifications WHERE user_id=? AND is_read=0',
-    [user.id]
-  );
-  const [[{ total }]] = await db.execute(
-    'SELECT COUNT(*) AS total FROM notifications WHERE user_id=?',
+  // Counted in the database, not by filtering the page above - one statement for both.
+  const [[{ unread, total }]] = await db.execute(
+    'SELECT SUM(is_read = 0) AS unread, COUNT(*) AS total FROM notifications WHERE user_id=?',
     [user.id]
   );
 

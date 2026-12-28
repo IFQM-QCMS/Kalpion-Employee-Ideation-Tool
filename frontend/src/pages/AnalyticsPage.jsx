@@ -8,6 +8,7 @@ import {
   STATUS_COLORS, STATUS_ORDER, fmtNum, pct,
 } from '../components/Charts';
 import { PageHeader, StatTile, EmptyState } from '../components/UI';
+import { useLiveRefresh } from '../context/LiveContext';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -44,15 +45,15 @@ export default function AnalyticsPage() {
   const [error, setError] = useState('');
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  useLiveRefresh(() => load(true));
 
-  async function load() {
+  async function load(quiet = false) {
     if (!canViewReports(user?.role)) {
       setError(t('msg.analytics_restricted'));
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError('');
+    if (!quiet) { setLoading(true); setError(''); }
     try {
       const res = await usersApi.analytics();
       if (res.data.success) setData(res.data);
@@ -121,6 +122,15 @@ export default function AnalyticsPage() {
 
   const tbl = (cols, rows) => ({ columns: cols, rows });
 
+  // The approval flow.
+  const stageName = (k) => (k ? (t(`stage.${k}`) !== `stage.${k}` ? t(`stage.${k}`) : k.replace(/_/g, ' ')) : t('an2.no_stage'));
+  const waiting = (data.waiting || []).map((w) => ({ ...w, label: stageName(w.stage) }));
+  const waitingTotal = waiting.reduce((s, w) => s + w.cnt, 0);
+  const stuck = waiting.reduce((s, w) => s + w.over_7d, 0);
+  const speed = data.decision_speed || {};
+  const depts = data.departments || [];
+  const people = data.contributors || [];
+
   return (
     <div className="page-enter">
       {header}
@@ -140,6 +150,9 @@ export default function AnalyticsPage() {
           hint={t('viz.pushed_30', { n: fmtNum(counts.Implemented || 0), p: fmtNum(pushed30) })} />
         <StatTile icon="gauge" tone="info" label={t('analytics.avg_score')} value={avgScore ? fmtNum(avgScore) : '-'}
           suffix={avgScore ? '/100' : ''} hint={t('analytics.avg_score_sub')} />
+        <StatTile icon="clock" tone={stuck ? 'danger' : 'success'} label={t('an2.decision_time')}
+          value={speed.avg_days != null ? fmtNum(speed.avg_days) : '-'} suffix={speed.avg_days != null ? ` ${t('an2.days')}` : ''}
+          hint={stuck ? t('an2.stuck_hint', { n: stuck }) : t('an2.speed_hint', { n: fmtNum(speed.decided_90d || 0) })} />
       </div>
 
       {total === 0 ? (
@@ -193,6 +206,35 @@ export default function AnalyticsPage() {
               </div>
             </div>
           </ChartCard>
+
+          <ChartCard title={t('an2.waiting')} subtitle={t('an2.waiting_sub')}
+            figure={fmtNum(waitingTotal)} figureLabel={t('viz.in_review')}
+            tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+            table={tbl([t('an2.stage'), t('viz.ideas'), t('an2.over_7d'), t('an2.avg_wait')], waiting.map((w) => [w.label, fmtNum(w.cnt), fmtNum(w.over_7d), w.avg_days != null ? `${w.avg_days} ${t('an2.days')}` : '-']))}>
+            {waiting.length ? (
+              <>
+                <BarList data={waiting.map((w) => ({ label: w.label, value: w.cnt }))} max={Math.max(...waiting.map((w) => w.cnt))} color="var(--series-3)" />
+                <p className="viz-note">{stuck ? t('an2.stuck_note', { n: stuck }) : t('an2.none_stuck')}</p>
+              </>
+            ) : <EmptyState title={t('an2.nothing_waiting')} />}
+          </ChartCard>
+
+          <ChartCard title={t('an2.by_dept')} subtitle={t('an2.by_dept_sub')}
+            tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+            table={tbl([t('an2.dept'), t('viz.ideas'), t('viz.stage_approved'), t('viz.stage_implemented')], depts.map((d) => [d.department === '-' ? t('an2.no_dept') : d.department, fmtNum(d.total), fmtNum(d.approved), fmtNum(d.implemented)]))}>
+            {depts.length ? (
+              <BarList data={depts.map((d) => ({ label: d.department === '-' ? t('an2.no_dept') : d.department, value: d.total, sub: t('an2.n_approved', { n: fmtNum(d.approved) }) }))}
+                color="var(--series-2)" />
+            ) : <EmptyState title={t('viz.no_data')} />}
+          </ChartCard>
+
+          {people.length > 0 && (
+            <ChartCard title={t('an2.top_people')} subtitle={t('an2.top_people_sub')}
+              tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
+              table={tbl([t('an2.person'), t('an2.dept'), t('viz.ideas'), t('viz.stage_approved')], people.map((p) => [p.name, p.department || '-', fmtNum(p.total), fmtNum(p.approved)]))}>
+              <BarList data={people.map((p) => ({ label: p.department ? `${p.name} · ${p.department}` : p.name, value: p.total }))} color="var(--series-5)" />
+            </ChartCard>
+          )}
 
           {scoreMonths.length > 1 && (
             <ChartCard className="viz-span-2" title={t('viz.score_trend')} subtitle={t('viz.score_trend_sub')}

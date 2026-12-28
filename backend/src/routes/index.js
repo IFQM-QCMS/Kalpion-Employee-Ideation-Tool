@@ -20,6 +20,7 @@ import supportRoutes from './supportRoutes.js';
 import integrationRoutes from './integrationRoutes.js';
 import platformRoutes from './platformRoutes.js';
 import registrationRoutes from './registrationRoutes.js';
+import liveRoutes from './liveRoutes.js';
 import { masterDb } from '../database/master.js';
 import logger from '../utils/logger.js';
 
@@ -52,6 +53,7 @@ router.use('/leaderboard', leaderboardRoutes);
 router.use('/rewards', rewardsRoutes);
 router.use('/score', scoreRoutes);
 router.use('/notifications', notificationRoutes);
+router.use('/live', liveRoutes);
 router.use('/settings', settingsRoutes);
 router.use('/challenges', challengeRoutes);
 router.use('/categories', categoryRoutes);

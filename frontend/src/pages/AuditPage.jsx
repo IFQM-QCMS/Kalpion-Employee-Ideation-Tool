@@ -5,6 +5,7 @@ import { usersApi, errorMessage } from '../services/api';
 import { fmtDateTime, statusBadge, translateStatus, formatRole, canViewReports, cleanComment } from '../utils/helpers';
 import Pager, { usePager } from '../components/Pager';
 import { PageHeader } from '../components/UI';
+import { useLiveRefresh } from '../context/LiveContext';
 
 const fmtCount = (n) => Number(n || 0).toLocaleString('en-IN');
 const EMPTY = { action: '', idea: '', actor: '', from: '', to: '' };
@@ -24,15 +25,15 @@ export default function AuditPage() {
   const [meta,    setMeta]    = useState({ page: 1, pages: 1, total: 0, per_page: 200 });
 
   useEffect(() => { load(filters, page); }, [filters, page]);
+  useLiveRefresh(() => load(filters, page, true));
 
-  async function load(f, p = 1) {
+  async function load(f, p = 1, quiet = false) {
     if (!canViewReports(user?.role)) {
       setError(t('msg.audit_restricted'));
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setError('');
+    if (!quiet) { setLoading(true); setError(''); }
     try {
       // Calendar days are the reader's; the server needs the offset to turn them into UTC.
       const res = await usersApi.audit({ ...f, page: p, tz_offset: -new Date().getTimezoneOffset() });

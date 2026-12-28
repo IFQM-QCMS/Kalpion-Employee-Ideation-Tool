@@ -8,6 +8,7 @@ import InfoDot from '../components/InfoDot';
 import { drawPersonalCard, drawPodiumCard, canvasToBlob, shareImage } from '../utils/shareCard';
 import { PageHeader } from '../components/UI';
 import { ChartCard, BarList, fmtNum } from '../components/Charts';
+import { useLiveRefresh } from '../context/LiveContext';
 
 const PERIODS = [
   { val:'all',       label:'lb.all' },
@@ -123,10 +124,10 @@ export default function LeaderboardPage() {
   const [error,   setError]   = useState('');
 
   useEffect(() => { load(); }, [period]);
+  useLiveRefresh(() => load(true));
 
-  async function load() {
-    setLoading(true);
-    setError('');
+  async function load(quiet = false) {
+    if (!quiet) { setLoading(true); setError(''); }
     try {
       const res = await leaderboardApi.get({ period });
       setData(res.data);

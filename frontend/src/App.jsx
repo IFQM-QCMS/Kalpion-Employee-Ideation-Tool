@@ -5,6 +5,7 @@ import { BrandingProvider } from './context/BrandingContext';
 import { ToastProvider } from './context/ToastContext';
 import { LangProvider } from './context/LangContext';
 import { NotifProvider } from './context/NotifContext';
+import { LiveProvider } from './context/LiveContext';
 import AppShell from './components/Layout/AppShell';
 import ErrorBoundary from './components/ErrorBoundary';
 import PageMeta from './components/PageMeta';
@@ -207,12 +208,14 @@ export default function App() {
         <BrandingProvider>
           <LangProvider>
             <ToastProvider>
+              <LiveProvider>
               <NotifProvider>
                 {/* Inside the providers, not outside them. */}
                 <ErrorBoundary>
                   <AppRoutes />
                 </ErrorBoundary>
               </NotifProvider>
+              </LiveProvider>
             </ToastProvider>
           </LangProvider>
         </BrandingProvider>

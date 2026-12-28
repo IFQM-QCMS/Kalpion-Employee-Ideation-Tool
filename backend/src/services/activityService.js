@@ -73,21 +73,24 @@ export async function recentActivity({
   const where = [];
   const params = [];
   if (actorType === 'platform_admin' || actorType === 'tenant_user') {
-    where.push('actor_type = ?');
+    where.push('a.actor_type = ?');
     params.push(actorType);
   }
   if (['success', 'failure', 'lockout'].includes(outcome)) {
-    where.push('outcome = ?');
+    where.push('a.outcome = ?');
     params.push(outcome);
   }
-  if (tenantId) { where.push('tenant_id = ?'); params.push(Number(tenantId)); }
+  if (tenantId) { where.push('a.tenant_id = ?'); params.push(Number(tenantId)); }
 
   const n = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
   try {
     const [rows] = await masterDb().query(
-      `SELECT * FROM platform_login_activity
+      // The organisation's name with each row, so the feed reads "Ravi - TVS Motors" and not
+      // a slug.
+      `SELECT a.*, t.name AS tenant_name FROM platform_login_activity a
+         LEFT JOIN tenants t ON t.id = a.tenant_id
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-        ORDER BY created_at DESC LIMIT ${n}`,
+        ORDER BY a.created_at DESC, a.id DESC LIMIT ${n}`,
       params
     );
     const [[counts]] = await masterDb().query(
@@ -99,8 +102,18 @@ export async function recentActivity({
           ${actorType === 'all' ? '' : 'AND actor_type = ?'}`,
       actorType === 'all' ? [] : [actorType]
     );
+    // "Who is around right now": distinct people who signed in successfully in the last hour,
+    // and the organisations they belong to.
+    const [[live]] = await masterDb().query(
+      `SELECT COUNT(DISTINCT CONCAT(actor_type, ':', COALESCE(actor_id, actor_email))) AS people,
+              COUNT(DISTINCT tenant_id) AS orgs
+         FROM platform_login_activity
+        WHERE outcome = 'success' AND created_at >= DATE_SUB(NOW(), INTERVAL 1 HOUR)`
+    );
     return {
       success: true,
+      server_time: new Date().toISOString(),
+      last_hour: { people: Number(live?.people || 0), orgs: Number(live?.orgs || 0) },
       activity: rows,
       last_24h: {
         successes: Number(counts?.successes || 0),

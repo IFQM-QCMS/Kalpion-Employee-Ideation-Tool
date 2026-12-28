@@ -52,7 +52,13 @@ export function timeAgo(dateStr, t) {
   if (mins < 60) return t('time.min_ago', { n: mins });
   const hrs = Math.floor(mins / 60);
   if (hrs < 24)  return t('time.hr_ago', { n: hrs });
-  return t('time.day_ago', { n: Math.floor(hrs / 24) });
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return t('time.day_ago', { n: days });
+  // Past a week "83d ago" says less than the date itself.
+  return when.toLocaleDateString(undefined, {
+    day: 'numeric', month: 'short',
+    ...(when.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+  });
 }
 
 export function statusBadge(status) {
