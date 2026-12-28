@@ -3414,7 +3414,7 @@ test('a stage nobody holds is skipped, recorded, and does not hide the idea', as
     'the idea must appear in the queue of the role that can act on it');
 });
 
-test('an idea whose whole chain is empty waits - it is never auto-approved', async () => {
+test('an idea whose whole chain is empty is never auto-approved - the org admin decides it (rule 7)', async () => {
   // The other end of the same problem.
   const aTok = (await login('admin@orga.test', PASSWORDS.orgaAdmin, 'orga')).token;
   await api('POST', '/api/settings', {
@@ -3441,11 +3441,21 @@ test('an idea whose whole chain is empty waits - it is never auto-approved', asy
   assert.equal(row.status, 'Submitted', 'it waits');
   assert.notEqual(row.status, 'Approved', 'and is certainly not approved');
 
-  // Administrators are told, since only they can mend the configuration.
+  // Rule 7: nobody above the author at all, so the organisation's admin is its final approver
+  // - named on the idea and told - rather than the idea waiting for nobody.
+  const [who] = await sql('ifqm_test_a',
+    `SELECT u.role, u.id FROM ifqm_test_a.ideas i JOIN ifqm_test_a.users u ON u.id = i.current_reviewer_id
+      WHERE i.id = ${r.data.idea_id}`);
+  assert.ok(who && ['admin', 'super_admin'].includes(who.role), 'assigned to an org admin');
   const [notes] = await sql('ifqm_test_a',
-    `SELECT COUNT(*) n FROM ifqm_test_a.notifications
-      WHERE title LIKE '%Approval path%' AND created_at > NOW() - INTERVAL 2 MINUTE`);
-  assert.ok(Number(notes.n) > 0, 'the administrators must be told the path has no one in it');
+    `SELECT COUNT(*) n FROM ifqm_test_a.notifications WHERE user_id = ${who.id} AND idea_id = ${r.data.idea_id}`);
+  assert.ok(Number(notes.n) > 0, 'and the admin is told');
+  // The admin can decide that idea - and it is final.
+  const dec = await api('POST', '/api/ideas/review-action', {
+    token: aTok, body: { idea_id: r.data.idea_id, decision: 'Approved' } });
+  assert.equal(dec.status, 200, JSON.stringify(dec.data));
+  const [after] = await sql('ifqm_test_a', `SELECT status FROM ifqm_test_a.ideas WHERE id = ${r.data.idea_id}`);
+  assert.equal(after.status, 'Approved', 'the admin decision is final');
 
   // Put the chain back for anything that follows.
   await api('POST', '/api/settings', {
@@ -6398,4 +6408,42 @@ test('platform: login activity shows organisation sign-ins with the organisation
   assert.ok(row, 'an organisation user\'s sign-in is in the feed');
   assert.ok(row.tenant_name, 'with the organisation\'s name');
   assert.ok(res.data.last_hour.people >= 1);
+});
+
+test('rule 7 is the only door: an admin cannot decide an idea that is not assigned to them', async () => {
+  await api('POST', '/api/settings', { token: AADMIN, body: { approval_stages: 'originator,team_lead,department_manager' } });
+  const tl = await makeReviewer('r7.tl@orga.test', 'team_lead', '+919555124001', 'R7XTL');
+  await reportsTo('user@orga.test', await uidOf('r7.tl@orga.test'));
+  const r = await api('POST', '/api/ideas/submit', { token: AUSER, body: ideaBody('Rule seven guard idea') });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  const no = await api('POST', '/api/ideas/review-action', { token: AADMIN, body: { idea_id: r.data.idea_id, decision: 'Approved' } });
+  assert.equal(no.status, 403, 'the team lead decides this one, not the admin');
+  const bulk = await api('POST', '/api/ideas/bulk-review', { token: AADMIN, body: { idea_ids: [r.data.idea_id], decision: 'Approved' } });
+  assert.equal(bulk.status, 403);
+  const ok = await api('POST', '/api/ideas/review-action', { token: tl, body: { idea_id: r.data.idea_id, decision: 'Approved' } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  await reportsTo('user@orga.test', null);
+});
+
+test('reading rules apply to every role: an uninvolved manager reads only what colleagues may', async () => {
+  await api('POST', '/api/settings', { token: AADMIN, body: {
+    solution_visibility: 'authors_reviewers', employee_visible_sections: 'solution' } });
+  const mgr = await makeReviewer('vis.mgr@orga.test', 'manager', '+919555124002', 'VISMGR');
+  const r = await api('POST', '/api/ideas/submit', { token: AUSER, body: ideaBody('Visibility rules idea') });
+  assert.equal(r.data.success, true, JSON.stringify(r.data));
+  const d = await api('GET', `/api/ideas/${r.data.idea_id}`, { token: mgr });
+  const idea = d.data.idea || d.data;
+  if (Number(idea.current_reviewer_id) !== Number(await uidOf('vis.mgr@orga.test'))) {
+    assert.equal(idea.proposed_solution, null, 'an uninvolved manager does not read the full proposal');
+    assert.equal(idea.present_situation, null);
+    assert.ok((idea.hidden_sections || []).includes('benefits'), 'and the unticked sections are hidden from them too');
+  }
+  // With managers-and-above, the same manager reads it.
+  await api('POST', '/api/settings', { token: AADMIN, body: { solution_visibility: 'managers_only' } });
+  const d2 = await api('GET', `/api/ideas/${r.data.idea_id}`, { token: mgr });
+  assert.ok((d2.data.idea || d2.data).proposed_solution, 'managers-and-above lets every manager read it');
+  // The author always reads their own.
+  const own = await api('GET', `/api/ideas/${r.data.idea_id}`, { token: AUSER });
+  assert.ok((own.data.idea || own.data).proposed_solution);
+  await api('POST', '/api/settings', { token: AADMIN, body: { solution_visibility: 'authors_reviewers', employee_visible_sections: 'solution' } });
 });

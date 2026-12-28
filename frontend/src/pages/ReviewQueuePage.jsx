@@ -108,7 +108,13 @@ export default function ReviewQueuePage() {
 
   // Twenty to a page: the list endpoints already bound what they return, but rendering every
   // row was the browser's cost, not the server's.
-  const pager = usePager(ideas);
+  // An admin decides only ideas assigned to them (nobody sits above the author - routing
+  // rule 7). Those come first, so they are never buried in the read-only list.
+  const mineFirst = (user?.role === 'admin' || user?.role === 'super_admin')
+    ? [...ideas].sort((a, b) => (Number(b.current_reviewer_id) === Number(user?.id)) - (Number(a.current_reviewer_id) === Number(user?.id)))
+    : ideas;
+  const assignedToAdmin = mineFirst.filter((i) => Number(i.current_reviewer_id) === Number(user?.id)).length;
+  const pager = usePager(mineFirst);
 
   // Org admins may not act on ideas, so they get no selection column at all - and the column
   // count has to follow it, or every empty-state row runs short.
@@ -120,6 +126,11 @@ export default function ReviewQueuePage() {
   return (
     <ScreenGuard>
       <PageHeader title={t('nav.review')} subtitle={t('ph.review_sub')} />
+      {!canDecide && assignedToAdmin > 0 && (
+        <div className="alert alert-warning" style={{ marginBottom: 12 }}>
+          {t('review.admin_assigned', { n: assignedToAdmin })}
+        </div>
+      )}
       {!canDecide && (
         <div className="alert alert-info" style={{ marginBottom: 16 }}>
           {t('review.admin_readonly')}
@@ -291,6 +302,14 @@ export default function ReviewQueuePage() {
                     {!isSelf && !isMultiRv && !canDecide && (
                       <button className="btn btn-outline btn-sm" onClick={() => setOpenDetailId(i.id)}>
                         {t('btn.view')}
+                      </button>
+                    )}
+                    {/* An admin decides only an idea assigned to them because nobody in the
+                        organisation sits above its author (routing rule 7). */}
+                    {!isSelf && !isMultiRv && !canDecide && Number(i.current_reviewer_id) === Number(user?.id) && (
+                      <button className="btn btn-success btn-sm"
+                        onClick={() => { setOpenReviewId(i.id); setOpenReviewCode(i.idea_code); }}>
+                        {t('review.approve_final')}
                       </button>
                     )}
                     {!isSelf && !isMultiRv && canDecide && (

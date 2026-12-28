@@ -10,8 +10,9 @@ const REVIEW_VIEW_ROLES = ['team_lead', 'project_lead', 'manager', 'department_m
   'senior_manager', 'plant_head', 'executive', 'admin', 'super_admin'];
 
 // Who may DECIDE. Deliberately narrower.
+// admin / super_admin may decide ONLY an idea assigned to them by routing rule 7 (the service checks).
 const REVIEW_DECIDE_ROLES = ['team_lead', 'project_lead', 'manager', 'department_manager',
-  'senior_manager', 'plant_head', 'executive'];
+  'senior_manager', 'plant_head', 'executive', 'admin', 'super_admin'];
 const IMPL_ROLES = ['manager', 'department_manager', 'senior_manager', 'plant_head', 'executive', 'admin', 'super_admin'];
 
 // Reads - literal paths before the /:id param route.

@@ -181,7 +181,9 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
   const isAssignedReviewer = isPriv && user?.role !== 'admin' && !isSelf && idea && (idea.reviewers||[]).some(
     rv => parseInt(rv.reviewer_id) === parseInt(user?.id) && rv.decision === 'pending'
   );
-  const canDirectReview   = isPriv && user?.role !== 'admin' && !isSelf && !isMultiRv && idea && ['Submitted','Under Review'].includes(idea.status);
+  // Admins decide only an idea assigned to them by routing rule 7 (nobody sits above its author).
+  const adminAssigned     = isOrgAdmin && idea && Number(idea.current_reviewer_id) === Number(user?.id);
+  const canDirectReview   = isPriv && (user?.role !== 'admin' || adminAssigned) && !isSelf && !isMultiRv && idea && ['Submitted','Under Review'].includes(idea.status);
   const canRouteReviewers = isPriv && user?.role !== 'admin' && !isSelf && !isMultiRv && idea && ['Submitted','Under Review'].includes(idea.status);
   const selfNote = isPriv && isSelf && idea && ['Submitted','Under Review'].includes(idea.status);
 

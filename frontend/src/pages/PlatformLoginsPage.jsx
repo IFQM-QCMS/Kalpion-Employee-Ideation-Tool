@@ -165,7 +165,7 @@ export default function PlatformLoginsPage() {
         ))}
       </div>
 
-      <div className="card" style={{ marginTop: 18, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+      <div className="card la-filters" style={{ marginTop: 18 }}>
         <input
           className="form-control" style={{ flex: '1 1 200px', minWidth: 180 }}
           placeholder={t('la.search_ph')} value={search}
@@ -201,22 +201,22 @@ export default function PlatformLoginsPage() {
       {error && <div className="alert alert-danger" style={{ marginTop: 14 }}>{error}</div>}
 
       <div className="card" style={{ marginTop: 18, overflowX: 'auto' }}>
-        <table className="table">
+        {/* Five columns, each with room: where, address and device share one, so the name
+            and email are never squeezed into a letter-wide column at normal zoom. */}
+        <table className="table la-table">
           <thead>
             <tr>
-              <th>{t('la.col_when')}</th>
+              <th style={{ width: 150 }}>{t('la.col_when')}</th>
               <th>{t('la.col_who')}</th>
-              <th>{t('la.col_org')}</th>
-              <th>{t('la.col_outcome')}</th>
-              <th>{t('la.col_location')}<InfoDot term="approx_location" /></th>
-              <th>{t('la.col_ip')}<InfoDot term="ip_address" /></th>
-              <th>{t('la.col_device')}</th>
+              <th style={{ width: 160 }}>{t('la.col_org')}</th>
+              <th style={{ width: 110 }}>{t('la.col_outcome')}</th>
+              <th>{t('la.col_where')}<InfoDot term="approx_location" /></th>
             </tr>
           </thead>
           <tbody>
-            {loading && <tr><td colSpan="7" className="text-center"><div className="spinner"></div></td></tr>}
+            {loading && <tr><td colSpan="5" className="text-center"><div className="spinner"></div></td></tr>}
             {!loading && !filtered.length && (
-              <tr><td colSpan="7" className="text-center">{t('la.none')}</td></tr>
+              <tr><td colSpan="5" className="text-center">{t('la.none')}</td></tr>
             )}
             {!loading && pager.slice.map((r) => (
               <tr key={r.id} className={freshIds.has(r.id) ? 'row-fresh' : ''}>
@@ -224,11 +224,11 @@ export default function PlatformLoginsPage() {
                   {fmtDateTime(r.created_at)}
                   <div style={{ fontSize: 11, color: 'var(--subtle)' }}>{timeAgo(r.created_at, t)}</div>
                 </td>
-                <td>
-                  <div style={{ fontWeight: 600, color: 'var(--heading)' }}>
+                <td className="la-who">
+                  <div className="la-name" title={r.actor_name || ''}>
                     {r.actor_name || (r.actor_email ? r.actor_email.split('@')[0] : '-')}
                   </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--subtle)' }}>{r.actor_email || '-'}</div>
+                  <div className="la-email" title={r.actor_email || ''}>{r.actor_email || '-'}</div>
                 </td>
                 <td style={{ fontSize: 12.5 }}>
                   {r.actor_type === 'platform_admin'
@@ -236,18 +236,11 @@ export default function PlatformLoginsPage() {
                     : (r.tenant_name || r.tenant_slug || '-')}
                 </td>
                 <td><OutcomeBadge outcome={r.outcome} t={t} /></td>
-                <td style={{ fontSize: 12.5 }}>
-                  {r.location || <span style={{ color: 'var(--subtle)' }}>-</span>}
-                </td>
-                <td style={{ fontSize: 12.5, whiteSpace: 'nowrap' }}>
-                  {r.ip || '-'}
-                  {NETWORK_NOTE[r.network] && (
-                    <div style={{ fontSize: 11, color: 'var(--subtle)' }}>{NETWORK_NOTE[r.network]}</div>
-                  )}
-                </td>
-                <td style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                  <div className="cell-clamp" style={{ maxWidth: 220 }} title={r.user_agent || ''}>
-                    {describeDevice(r.user_agent)}
+                <td className="la-where">
+                  <div>{r.location || <span style={{ color: 'var(--subtle)' }}>{t('la.unknown_place')}</span>}
+                    <span style={{ color: 'var(--subtle)' }}> · {describeDevice(r.user_agent)}</span></div>
+                  <div style={{ fontSize: 11, color: 'var(--subtle)' }} title={r.user_agent || ''}>
+                    {r.ip || '-'}{NETWORK_NOTE[r.network] ? ` (${NETWORK_NOTE[r.network]})` : ''}
                   </div>
                 </td>
               </tr>

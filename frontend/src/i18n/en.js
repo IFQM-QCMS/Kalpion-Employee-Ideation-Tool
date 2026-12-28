@@ -396,10 +396,10 @@ export default {
   'lb.share_title':'Top contributors',
   // §13.1 solution visibility setting
   'admin.solution_visibility':'Who can read the full solution',
-  'admin.sv_authors_reviewers':'Author, co-suggesters and reviewers',
-  'admin.sv_managers_only':'Managers and above only',
+  'admin.sv_authors_reviewers':'Only the people involved (author, co-suggesters, reviewers)',
+  'admin.sv_managers_only':'People involved, plus every manager and above',
   'admin.sv_everyone':'Everyone in the organisation',
-  'admin.sv_hint':'Everyone always sees the title, impact, score and status. This controls the proposal text itself.',
+  'admin.sv_hint':'Applies to everyone in the organisation, whatever their role. Everyone always sees the title, impact, score and status; this controls the proposal text itself.',
   // §14.10 / §7.2
   'admin.prediction_visibility':'Who can read the AI assessment',
   'admin.pv_seniors':'Managers and above (plus the author)',
@@ -1383,7 +1383,7 @@ export default {
   'section.timeline':'Approval history',
   'idea.section_hidden':'Your organisation does not show {section} to colleagues outside an idea.',
   'admin.employee_sections':'What colleagues can read on someone else’s idea',
-  'admin.employee_sections_hint':'Applies only to people who are neither the author, a co-suggester, nor a reviewer of that idea. The title, code, status, department, impact and score are always visible - they are what makes an idea findable and what the leaderboard counts. Authors always read their own idea in full, and reviewers always read what they are judging.',
+  'admin.employee_sections_hint':'Applies to everyone who is not involved in that idea - including managers from other teams. People involved are the author, co-suggesters, whoever is reviewing or has reviewed it, and the org admins. The title, code, status, department, impact and score are always visible.',
   'admin.sections_chosen':'{n} section(s) open to colleagues.',
   'admin.sections_none':'Colleagues see the title and nothing else.',
 
@@ -1824,7 +1824,7 @@ export default {
   'admin.uf_phone_hint_optional':'This account has no phone on file. Sign-in codes and password resets are sent here if you add one.',
   'admin.no_phone':'No phone',
   'admin.no_phone_hint':'This account has no mobile number on file. It can still sign in, but cannot receive OTPs by SMS - password changes fall back to email instead.',
-  'review.admin_readonly':'You can see everything here, but administrators do not approve or reject ideas - that is kept independent of administration. Use View to read an idea.',
+  'review.admin_readonly':'Everything else here is read-only for administrators - approvals stay independent of administration. Use View to read an idea.',
 
   // Send back / forward / reopen (Sept 2026 change requests)
   'status.returned':'Sent back for changes',
@@ -1999,8 +1999,8 @@ export default {
   'ap.vacant_warning':'Nobody holds {stages} yet, so ideas skip straight past. Give someone that role in the User List, or remove the step.',
   'ap.preview':'Where ideas will go',
   'ap.idea_by':'An idea from a {role}',
-  'ap.to_manager':'their own manager (final)',
-  'ap.rules_note':'Ideas always start above the person who wrote them, never go to someone who reports to them, and skip steps nobody holds. If nobody in the path is above them, their own manager decides.',
+  'ap.to_manager':'their own manager, or the organisation admin if they have none (final)',
+  'ap.rules_note':'Ideas always start above the person who wrote them, never go to someone who reports to them, and skip steps nobody holds. If nobody in the path is above them, their own manager decides. If nobody is above them at all, the organisation admin decides.',
   'ap.save':'Save approval path',
   'ap.applies_all':'Applies to everyone immediately, including ideas already in review.',
   'ap.saved_moved':'Approval path saved. {n} idea(s) in review now follow the new path.',
@@ -2192,4 +2192,9 @@ export default {
   'an2.top_people_sub':'Most ideas submitted',
   'an2.person':'Person',
   'bill.s_no_plan':'No plan set yet - nothing to pay',
+  'lb.pod_ideas':'{n} ideas',
+  'lb.pod_impl':'{n} implemented',
+  'la.col_where':'Where from (approx.) · device',
+  'la.unknown_place':'Place unknown',
+  'review.admin_assigned':'{n} idea(s) at the top are waiting for YOUR decision: nobody in the organisation sits above their author, so you decide them as final approver.',
 };

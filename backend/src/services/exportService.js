@@ -1,3 +1,6 @@
+import { getOrgSettings } from './mailerService.js';
+import { isInsideIdea, visibilityMode } from './ideaService.js';
+import { employeeSections } from './ideaSections.js';
 /** Export service - Node port of PHP api/export.php. */
 const INDIVIDUAL_ROLES = ['trainee', 'employee'];
 // Kept in step with ideaService's list of the same name - an export must show exactly what
@@ -61,6 +64,11 @@ export async function ideasCsv(db, user, { status, search, impact } = {}) {
 
   const sql =
     `SELECT i.idea_code, i.title, i.status, u.name AS submitter_name, u.department,
+            i.submitter_id, i.current_reviewer_id, i.current_stage,
+            (SELECT GROUP_CONCAT(cs.user_id) FROM idea_co_suggesters cs WHERE cs.idea_id = i.id) AS co_ids,
+            (SELECT GROUP_CONCAT(rv.reviewer_id) FROM idea_reviewers rv WHERE rv.idea_id = i.id) AS rv_ids,
+            (SELECT GROUP_CONCAT(DISTINCT dw.actor_id) FROM idea_workflow dw WHERE dw.idea_id = i.id
+               AND dw.action IN ('Approved','Rejected','Returned','Reviewed')) AS decider_ids,
             i.impact_level, i.impact_areas, i.ai_score, i.submitted_at,
             i.investment_required, i.feasibility, i.implementation_duration,
             i.expected_implementation_date, i.benefits_expected, i.support_required
@@ -69,6 +77,25 @@ export async function ideasCsv(db, user, { status, search, impact } = {}) {
     ' ORDER BY i.submitted_at DESC LIMIT 10000';
 
   const [ideas] = await db.execute(sql, params);
+
+  // The same reading rules as every screen: someone outside an idea gets only the sections
+  // the organisation has opened to colleagues. This export used to carry the benefit and
+  // business-case text of every idea to anyone who could export.
+  const settings = await getOrgSettings(db);
+  const mode = visibilityMode(settings);
+  const open = employeeSections(settings);
+  for (const r of ideas) {
+    const view = {
+      ...r,
+      co_suggesters: String(r.co_ids || '').split(',').filter(Boolean).map((id) => ({ id: Number(id) })),
+      reviewers: String(r.rv_ids || '').split(',').filter(Boolean).map((id) => ({ reviewer_id: Number(id) })),
+    };
+    if (isInsideIdea(user, view, mode)) continue;
+    if (!open.includes('benefits')) { r.benefits_expected = ''; r.support_required = ''; }
+    if (!open.includes('business_case')) {
+      r.investment_required = ''; r.feasibility = ''; r.implementation_duration = ''; r.expected_implementation_date = '';
+    }
+  }
 
   let csv = BOM;
   // The business-case columns trail the original nine, so any spreadsheet or script built

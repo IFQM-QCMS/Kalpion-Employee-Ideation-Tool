@@ -2,6 +2,7 @@
 import { badRequest, forbidden, notFound } from '../utils/respond.js';
 import { getOrgSettings } from './mailerService.js';
 import { employeeSections } from './ideaSections.js';
+import { STAGE_CATALOG } from './approvalStages.js';
 
 const ADMIN_ROLES = ['admin', 'executive', 'super_admin'];
 // The same set ideaService treats as entitled to read a full proposal. Somebody in one of
@@ -21,15 +22,27 @@ async function canReadThread(db, user, ideaId) {
   if (!user) return false;
   const uid = Number(user.id);
   const [[idea] = []] = await db.execute(
-    'SELECT submitter_id, current_reviewer_id, status, returned_by FROM ideas WHERE id = ?',
+    'SELECT submitter_id, current_reviewer_id, current_stage, status, returned_by FROM ideas WHERE id = ?',
     [ideaId]
   );
   if (!idea) return true;   // a missing idea is the caller's problem, not ours
   // A draft is its authors' alone (and the approver who sent it back) - nobody, however
   // senior, can read it through the idea, so they must not through its comments.
   if (idea.status === 'Draft') return isDraftParticipant(db, idea, ideaId, uid);
-  if (PRIVILEGED.includes(user.role)) return true;
+  // The same "inside the idea" rule as the idea itself (ideaService.isInsideIdea): admins,
+  // the author, whoever is deciding it or has decided it - and every manager-level role only
+  // when the organisation lets managers read every idea. Everyone else follows the
+  // "What colleagues can read" boxes. Managers used to read every discussion regardless.
+  const settings = await getOrgSettings(db);
+  if (['admin', 'super_admin'].includes(user.role)) return true;
+  if (String(settings.solution_visibility) === 'managers_only' && PRIVILEGED.includes(user.role)) return true;
   if ([idea.submitter_id, idea.current_reviewer_id].some((x) => Number(x) === uid)) return true;
+  if (['Submitted', 'Under Review'].includes(idea.status) && !idea.current_reviewer_id
+      && idea.current_stage && STAGE_CATALOG[idea.current_stage]?.role === user.role) return true;
+  const [[dec] = []] = await db.execute(
+    `SELECT 1 AS yes FROM idea_workflow WHERE idea_id = ? AND actor_id = ?
+        AND action IN ('Approved','Rejected','Returned','Reviewed') LIMIT 1`, [ideaId, uid]);
+  if (dec) return true;
   const [[cos] = []] = await db.execute(
     'SELECT 1 AS yes FROM idea_co_suggesters WHERE idea_id = ? AND user_id = ? LIMIT 1', [ideaId, uid]
   );
@@ -39,7 +52,7 @@ async function canReadThread(db, user, ideaId) {
   );
   if (rv) return true;
 
-  return employeeSections(await getOrgSettings(db)).includes('comments');
+  return employeeSections(settings).includes('comments');
 }
 
 // LIST

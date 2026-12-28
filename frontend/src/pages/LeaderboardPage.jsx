@@ -40,73 +40,75 @@ const MEDAL = ['1st', '2nd', '3rd'];
  */
 function Podium({ rows, meId, t }) {
   if (!rows.length) return null;
-  // Visual order (2nd, 1st, 3rd) with the true rank carried on each entry.
+  // Visual order (2nd, 1st, 3rd) with the true rank carried on each entry; stacked 1-2-3 on a phone.
   const order = [1, 0, 2].filter((i) => rows[i]);
-  const HEIGHT = { 0: 108, 1: 78, 2: 60 };
+  const LIFT = { 0: 0, 1: 26, 2: 40 };   // how far each card sits below the winner's
   const TINT = {
-    0: { from: '#fbbf24', to: '#f59e0b', ring: 'rgba(245,158,11,.45)' },
-    1: { from: '#cbd5e1', to: '#94a3b8', ring: 'rgba(148,163,184,.40)' },
-    2: { from: '#d8a47f', to: '#b87333', ring: 'rgba(184,115,51,.38)' },
+    0: { from: '#fbbf24', to: '#f59e0b', soft: 'rgba(245,158,11,.10)', ring: 'rgba(245,158,11,.45)' },
+    1: { from: '#cbd5e1', to: '#94a3b8', soft: 'rgba(148,163,184,.12)', ring: 'rgba(148,163,184,.40)' },
+    2: { from: '#e0b08a', to: '#b87333', soft: 'rgba(184,115,51,.10)', ring: 'rgba(184,115,51,.38)' },
   };
 
   return (
     <div className="lb-podium">
       <style>{`
-        .lb-podium{display:flex;align-items:flex-end;justify-content:center;gap:18px;
-          padding:26px 10px 6px;flex-wrap:nowrap}
-        .lb-podium .pod{display:flex;flex-direction:column;align-items:center;flex:1 1 0;max-width:210px;min-width:0}
-        .lb-podium .crown{font-size:26px;line-height:1;margin-bottom:6px;
-          filter:drop-shadow(0 4px 10px rgba(0,0,0,.18))}
-        .lb-podium .pod-avatar{width:60px;height:60px;border-radius:50%;display:flex;align-items:center;
-          justify-content:center;font-weight:800;font-size:20px;color:#fff;margin-bottom:9px;
-          border:3px solid var(--surface)}
-        .lb-podium .pod-name{font-size:13.5px;font-weight:750;color:var(--heading);text-align:center;
-          max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-        .lb-podium .pod-dept{font-size:11px;color:var(--text-muted);margin-top:2px;text-align:center;
-          max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-        .lb-podium .pod-pts{font-size:16px;font-weight:820;color:var(--heading);margin-top:7px;
-          font-variant-numeric:tabular-nums}
-        .lb-podium .pod-pts small{font-size:10.5px;font-weight:600;color:var(--text-muted);margin-left:3px}
-        .lb-podium .pod-block{width:100%;border-radius:12px 12px 0 0;margin-top:11px;
-          display:flex;align-items:flex-start;justify-content:center;padding-top:9px;
-          font-size:19px;font-weight:850;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.22)}
+        .lb-podium{display:flex;align-items:flex-start;justify-content:center;gap:16px;padding:18px 6px 4px}
+        .lb-podium .pod{position:relative;display:flex;flex-direction:column;align-items:center;flex:1 1 0;
+          max-width:240px;min-width:0;padding:22px 14px 16px;border-radius:16px;border:1px solid var(--border);
+          background:linear-gradient(180deg,var(--pod-soft),var(--surface) 70%);text-align:center}
+        .lb-podium .pod.first{border-color:var(--pod-ring);box-shadow:0 14px 34px -18px var(--pod-ring)}
+        .lb-podium .pod-avatar-wrap{position:relative;margin-bottom:12px}
+        .lb-podium .pod-avatar{width:64px;height:64px;border-radius:50%;display:flex;align-items:center;
+          justify-content:center;font-weight:800;font-size:22px;color:#fff;border:3px solid var(--surface)}
+        .lb-podium .pod.first .pod-avatar{width:76px;height:76px;font-size:26px}
+        .lb-podium .pod-rank{position:absolute;right:-4px;bottom:-4px;min-width:26px;height:26px;padding:0 6px;
+          border-radius:999px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;
+          color:#fff;border:2px solid var(--surface)}
+        .lb-podium .pod-name{font-size:14.5px;font-weight:750;color:var(--heading);max-width:100%;
+          overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .lb-podium .pod-dept{font-size:11.5px;color:var(--text-muted);margin-top:2px;max-width:100%;
+          overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:15px}
+        .lb-podium .pod-pts{font-size:24px;font-weight:820;color:var(--heading);margin-top:10px;
+          font-variant-numeric:tabular-nums;line-height:1}
+        .lb-podium .pod-pts small{font-size:11px;font-weight:600;color:var(--text-muted);margin-left:4px}
+        .lb-podium .pod-stats{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+        .lb-podium .pod-stat{font-size:11px;color:var(--text-muted);background:var(--surface-2);border-radius:999px;padding:2px 8px}
         .lb-podium .you{font-size:10px;font-weight:700;color:#b45309;background:#fef3c7;
-          border-radius:999px;padding:1px 7px;margin-top:4px}
+          border-radius:999px;padding:1px 7px;margin-top:6px}
         @media (max-width:640px){
           .lb-podium{flex-direction:column;align-items:stretch;gap:10px}
-          /* Stacked, the podium reads top-down: first, second, third. */
-          .lb-podium .pod{order:var(--rank)}
-          .lb-podium .pod{flex-direction:row;gap:12px;max-width:none;align-items:center;
-            background:var(--panel-bg);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
-          .lb-podium .pod-block{display:none}
-          .lb-podium .crown{margin:0;font-size:22px}
-          .lb-podium .pod-avatar{margin:0;width:44px;height:44px;font-size:16px}
-          .lb-podium .pod-name,.lb-podium .pod-dept{text-align:left}
+          .lb-podium .pod{order:var(--rank);flex-direction:row;gap:12px;max-width:none;text-align:left;
+            padding:10px 12px;margin-top:0 !important}
+          .lb-podium .pod-avatar-wrap{margin:0}
+          .lb-podium .pod-avatar,.lb-podium .pod.first .pod-avatar{width:46px;height:46px;font-size:17px}
           .lb-podium .pod-body{flex:1;min-width:0}
-          .lb-podium .pod-pts{margin:0}
+          .lb-podium .pod-pts{margin:0;font-size:18px}
+          .lb-podium .pod-stats{justify-content:flex-start;margin-top:4px}
         }
       `}</style>
       {order.map((idx) => {
         const u = rows[idx];
         const tint = TINT[idx];
+        const grad = `linear-gradient(140deg,${tint.from},${tint.to})`;
         return (
-          <div className="pod" key={u.id} style={{ "--rank": idx + 1 }}>
-            <div className="crown" aria-hidden="true">{MEDAL[idx]}</div>
-            <div className="pod-avatar"
-              style={{ background:`linear-gradient(140deg,${tint.from},${tint.to})`,
-                       boxShadow:`0 8px 22px -6px ${tint.ring}` }}>
-              {u.avatar_initials || u.name?.[0] || '?'}
+          <div className={`pod${idx === 0 ? ' first' : ''}`} key={u.id}
+            style={{ '--rank': idx + 1, '--pod-soft': tint.soft, '--pod-ring': tint.ring, marginTop: LIFT[idx] }}>
+            <div className="pod-avatar-wrap">
+              <div className="pod-avatar" style={{ background: grad, boxShadow: `0 8px 22px -6px ${tint.ring}` }}>
+                {u.avatar_initials || u.name?.[0] || '?'}
+              </div>
+              <span className="pod-rank" style={{ background: grad }} aria-label={MEDAL[idx]}>{idx + 1}</span>
             </div>
             <div className="pod-body">
               <div className="pod-name" title={u.name}>{u.name}</div>
-              <div className="pod-dept">{u.department || '-'}</div>
+              <div className="pod-dept">{u.department && u.department !== '-' ? u.department : ''}</div>
               {String(u.id) === String(meId) && <div className="you">{t('lb.you')}</div>}
+              <div className="pod-stats">
+                <span className="pod-stat">{t('lb.pod_ideas', { n: Number(u.idea_count) || 0 })}</span>
+                {Number(u.implemented_count) > 0 && <span className="pod-stat">{t('lb.pod_impl', { n: Number(u.implemented_count) })}</span>}
+              </div>
             </div>
             <div className="pod-pts">{u.points}<small>{t('unit.pts')}</small></div>
-            <div className="pod-block"
-              style={{ height:HEIGHT[idx], background:`linear-gradient(180deg,${tint.from},${tint.to})` }}>
-              {idx + 1}
-            </div>
           </div>
         );
       })}

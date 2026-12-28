@@ -207,8 +207,9 @@ export function applyReadingRules(user, idea, settings, { detail = false } = {})
   const mode = visibilityMode(settings);
   const previewChars = parseInt(settings.situation_preview_chars, 10) || 180;
 
-  idea.viewer_inside = isInsideIdea(user, idea);
+  idea.viewer_inside = isInsideIdea(user, idea, mode);
   redactSolution(user, idea, mode, previewChars);
+  delete idea.decider_ids;
   redactPrediction(user, idea, predictionMode(settings));
 
   if (!idea.viewer_inside) {
@@ -227,10 +228,27 @@ export function applyReadingRules(user, idea, settings, { detail = false } = {})
 }
 
 /** Is this person inside this idea? */
-export function isInsideIdea(user, idea) {
+/*
+ * Who is INSIDE an idea - and so reads all of it, whatever the reading settings say:
+ *   - the author and the co-suggesters (it is their writing);
+ *   - whoever is deciding it now: the named reviewer, an assigned committee reviewer, or -
+ *     while it is open to every holder of a step - each holder of that step;
+ *   - anyone who has already decided it (approved, rejected, sent back, reviewed);
+ *   - the organisation's admins, who moderate ideas (archive, patentability) but never
+ *     approve them except under routing rule 7.
+ * With "Who can read the full solution" set to managers-and-above, every manager-level role
+ * is inside too - that is what the option means.
+ *
+ * Everybody else - including a manager in another department with nothing to do with the
+ * idea - is a colleague and reads exactly what "What colleagues can read" allows. Managers
+ * used to be treated as inside every idea, so those boxes silently did not apply to them.
+ */
+const ORG_ADMINS = ['admin', 'super_admin'];
+const DECISION_ACTIONS = ['Approved', 'Rejected', 'Returned', 'Reviewed'];
+export function isInsideIdea(user, idea, mode = null) {
   const uid = Number(user?.id);
   if (!uid) return false;
-  if (PRIVILEGED_SOLUTION.includes(user.role)) return true;
+  if (ORG_ADMINS.includes(user.role)) return true;
   if (Number(idea.submitter_id) === uid) return true;
   if (Number(idea.current_reviewer_id) === uid) return true;
   /*
@@ -240,21 +258,21 @@ export function isInsideIdea(user, idea) {
    */
   if ((idea.co_suggesters || []).some((c) => Number(c.id) === uid)) return true;
   if ((idea.reviewers || []).some((r) => Number(r.reviewer_id) === uid)) return true;
+  if (['Submitted', 'Under Review'].includes(idea.status) && !idea.current_reviewer_id
+      && idea.current_stage && STAGE_CATALOG[idea.current_stage]?.role === user.role) return true;
+  if ((idea.workflow || []).some((w) => Number(w.actor_id) === uid && DECISION_ACTIONS.includes(w.action))) return true;
+  if (String(idea.decider_ids || '').split(',').some((x) => Number(x) === uid)) return true;
+  if (mode === 'managers_only' && PRIVILEGED_SOLUTION.includes(user.role)) return true;
   return false;
 }
 
 /** May this viewer read the full solution of this idea? */
 export function canReadSolution(user, idea, mode = 'authors_reviewers') {
-  const uid = Number(user.id);
   // The author always sees their own proposal, in every mode. A setting that could hide
   // someone's own writing from them would be a bug, not a policy.
-  if (Number(idea.submitter_id) === uid) return true;
+  if (Number(idea.submitter_id) === Number(user.id)) return true;
   if (mode === 'everyone') return true;
-  if (PRIVILEGED_SOLUTION.includes(user.role)) return true;
-  if (mode === 'managers_only') return false;
-  if ((idea.co_suggesters || []).some((c) => Number(c.id) === uid)) return true;
-  if (Number(idea.current_reviewer_id) === uid) return true;
-  return false;
+  return isInsideIdea(user, idea, mode);
 }
 
 /** Replace the full solution with a summary unless the viewer is entitled to it. */
@@ -367,6 +385,7 @@ export async function list(db, user, { status, search, impact, archived, tag, ti
   const paramsList = [uid, ...params];
   const sql =
     `SELECT i.*, u.name AS submitter_name, u.department, u.avatar_initials,
+            (SELECT GROUP_CONCAT(DISTINCT dw.actor_id) FROM idea_workflow dw WHERE dw.idea_id=i.id AND dw.action IN ('Approved','Rejected','Returned','Reviewed')) AS decider_ids,
             (SELECT COUNT(*) FROM idea_votes WHERE idea_id=i.id) AS vote_count,
             (SELECT ROUND(AVG(rating),1) FROM idea_votes WHERE idea_id=i.id) AS avg_rating,
             (SELECT vote_type FROM idea_community_votes WHERE idea_id=i.id AND user_id=?) AS user_community_vote
@@ -584,7 +603,7 @@ export async function repairStrandedIdeas(db) {
       [target.stage, nextAssignee, Math.max(1, idx(target.stage) + 1), idea.id]);
 
     const withWhom = target.assignee
-      ? `${target.assignee.name}${target.viaLineManager ? ' (their manager)' : ` as ${label(target.stage)}`}`
+      ? `${target.assignee.name}${target.viaLineManager ? ' (their manager)' : target.viaAdmin ? ' (organisation admin - nobody sits above the author)' : ` as ${label(target.stage)}`}`
       : `any ${label(target.stage)}`;
     try {
       await addWorkflow(db, idea.id, idea.current_reviewer_id || idea.submitter_id, 'Commented',
@@ -732,6 +751,7 @@ export async function review(db, user) {
 
   const sql =
     `SELECT DISTINCT ${REVIEW_COLUMNS},
+            (SELECT GROUP_CONCAT(DISTINCT dw.actor_id) FROM idea_workflow dw WHERE dw.idea_id=i.id AND dw.action IN ('Approved','Rejected','Returned','Reviewed')) AS decider_ids,
             ir.decision AS my_reviewer_decision,
             (SELECT vote_type FROM idea_community_votes WHERE idea_id=i.id AND user_id=?) AS user_community_vote
      FROM ideas i
@@ -878,33 +898,14 @@ export async function get(db, user, id) {
   const detailSettings = await getOrgSettings(db);
   const mode = visibilityMode(detailSettings);
   const detailPreview = parseInt(detailSettings.situation_preview_chars, 10) || 180;
-  const isAssignedReviewer = (idea.reviewers || []).some((r) => Number(r.reviewer_id) === uid);
-  const isCoSuggester = (idea.co_suggesters || []).some((c) => Number(c.id) === uid);
-  // An assigned reviewer or co-suggester reads the full text in every mode except
-  // managers_only, which is the whole point of that mode.
-  idea.viewer_inside = isInsideIdea(user, idea);
-  if ((isAssignedReviewer || isCoSuggester) && mode !== 'managers_only') {
-    idea.solution_summary = summariseSolution(idea.proposed_solution);
-    idea.situation_summary = previewText(idea.present_situation, detailPreview);
-    idea.solution_redacted = false;
-    idea.situation_redacted = false;
-    idea.hidden_sections = [];
+  // One rule for everyone - see isInsideIdea. Inside: the whole idea. Outside: the solution
+  // as the organisation's setting allows, and only the sections it has opened.
+  idea.viewer_inside = isInsideIdea(user, idea, mode);
+  redactSolution(user, idea, mode, detailPreview);
+  if (!idea.viewer_inside) {
+    applySectionVisibility(idea, employeeSections(detailSettings));
   } else {
-    redactSolution(user, idea, mode, detailPreview);
-    /*
-     * The section rules apply to everyone OUTSIDE the idea - the author, a co-suggester and
-     * the reviewer judging it read it whole, nobody else does.
-     *
-     * This used to key off whether the solution had just been redacted, which quietly tied
-     * the two settings together: with "Who can read the full solution" set to Everyone,
-     * nothing was ever redacted, so the whole "What colleagues can read" list stopped being
-     * applied and every section was open no matter which boxes were ticked.
-     */
-    if (!isInsideIdea(user, idea)) {
-      applySectionVisibility(idea, employeeSections(detailSettings));
-    } else {
-      idea.hidden_sections = [];
-    }
+    idea.hidden_sections = [];
   }
   redactPrediction(user, idea, predictionMode(detailSettings));
 
@@ -1253,6 +1254,9 @@ export async function submitOrDraft(db, user, action, b) {
     if (submitStageNote?.viaLineManager) {
       notes.push(`[Nobody in the approval path sits above ${user.name}; sent to their manager `
         + `${submitStageNote.assignee.name} for the final decision]`);
+    } else if (submitStageNote?.viaAdmin) {
+      notes.push(`[Nobody in the organisation sits above ${user.name}; sent to the organisation admin `
+        + `${submitStageNote.assignee.name} for the final decision]`);
     } else if (submitStageNote?.stranded) {
       notes.push('[No approver is available for this idea yet]');
       await reportChainGap(db, { id: ideaId, idea_code: codeNow },
@@ -1444,8 +1448,21 @@ export async function reviewAction(db, user, b) {
  *     never left parked waiting for a role nobody has.
  *  6. If nobody at all in the chain sits above the author, the idea goes to the author's own
  *     manager from the reporting lines, as its final approver.
+ *  7. If even that finds nobody - the author is at the top of the organisation and everyone
+ *     who could approve reports to them - the organisation's admin decides, as final
+ *     approver. This is the ONLY way an admin acts on an idea: an admin may decide an idea
+ *     assigned to them by this rule and nothing else.
  */
 const ADMIN_ACCOUNTS = ['admin', 'super_admin'];
+const COALESCE_HIER = (idea) => (idea.workflow_type || 'hierarchical') === 'hierarchical';
+
+/** Rule 7: the organisation's admins (admin before super_admin), never the author. */
+function adminsFor(people, blocked) {
+  const all = [...people.values()].filter((p) => p.status === 'active'
+    && ADMIN_ACCOUNTS.includes(p.role) && !blocked.has(Number(p.id)));
+  all.sort((a, b) => (a.role === b.role ? Number(a.id) - Number(b.id) : a.role === 'admin' ? -1 : 1));
+  return all.map(pick);
+}
 
 /** Everybody in the organisation, as one in-memory map - routing walks it several times. */
 async function orgPeople(db) {
@@ -1605,6 +1622,14 @@ async function routeNewIdea(db, cfg, author, opts = {}) {
       skipped: resolved.skipped || [], stranded: false, offLine: false, viaLineManager: true,
     };
   }
+  // Rule 7: nobody above the author at all - the organisation's admin decides.
+  const admins = adminsFor(people, blocked);
+  if (admins.length && cfg.final_stage) {
+    return {
+      stage: cfg.final_stage.stage, role: cfg.final_stage.role, assignee: admins[0], holders: admins,
+      skipped: resolved.skipped || [], stranded: false, offLine: false, viaLineManager: false, viaAdmin: true,
+    };
+  }
   return { ...resolved, stage: cfg.final_stage?.stage ?? null, viaLineManager: false };
 }
 
@@ -1667,13 +1692,15 @@ async function notifySubmitterProgress(db, idea, step) {
 }
 
 async function reviewActionLocked(db, user, ideaId, decision, comment, forwardTo = null) {
-  // Both administrator roles. super_admin was not named here, so the one account that can
-  // promote people to admin could also approve ideas.
-  if (user.role === 'admin' || user.role === 'super_admin') {
-    throw forbidden('Org Admins are strictly prohibited from approving or acting on submitted ideas.');
-  }
   const [irows] = await db.execute('SELECT * FROM ideas WHERE id=?', [ideaId]);
   const idea = irows[0];
+  // Both administrator roles are barred from deciding ideas - except one assigned to them by
+  // ROUTING RULES rule 7 (an author with nobody above them), which they decide as final.
+  if ((user.role === 'admin' || user.role === 'super_admin')
+      && !(idea && Number(idea.current_reviewer_id) === Number(user.id)
+           && COALESCE_HIER(idea) && Number(idea.submitter_id) !== Number(user.id))) {
+    throw forbidden('Org Admins are strictly prohibited from approving or acting on submitted ideas.');
+  }
   if (!idea) throw notFound('Idea not found.');
 
   if (Number(idea.submitter_id) === Number(user.id)) {
@@ -2056,6 +2083,13 @@ export async function reopenRejected(db, user, b) {
       // Rule 6: nobody left in the chain for it - the author's manager takes it.
       resolved = { ...resolved, stranded: false, stage: cfg.final_stage.stage,
         assignee: resolved.lineManager };
+    } else if (resolved.stranded && cfg.final_stage) {
+      // Rule 7: nobody at all above the author - the organisation's admin decides.
+      const people = await orgPeople(db);
+      const admins = adminsFor(people, await blockedFor(db, people, idea.submitter_id, { ideaId }));
+      if (admins.length) {
+        resolved = { ...resolved, stranded: false, stage: cfg.final_stage.stage, assignee: admins[0] };
+      }
     }
     const stage = resolved.stage || from;
     const assignee = resolved.stranded ? null : resolved.assignee;
@@ -2338,6 +2372,9 @@ export async function assignReviewers(db, user, b) {
 
 // REVIEWER INDIVIDUAL DECISION
 export async function reviewerDecision(db, user, b) {
+  if (user.role === 'admin' || user.role === 'super_admin') {
+    throw forbidden('Org Admins are strictly prohibited from approving or reviewing ideas.');
+  }
   const ideaId = Number(b.idea_id) || 0;
   const decision = String(b.decision ?? '').toLowerCase();
   const comment = String(b.comment ?? '').trim();

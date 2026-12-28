@@ -232,6 +232,7 @@ export async function board(db, user, sort) {
             -- Everyone named on the idea, so the board can tell an author from a colleague
             -- without reading the two columns that only ever held the first two of them.
             (SELECT GROUP_CONCAT(cs.user_id) FROM idea_co_suggesters cs WHERE cs.idea_id = i.id) AS co_ids,
+            (SELECT GROUP_CONCAT(DISTINCT dw.actor_id) FROM idea_workflow dw WHERE dw.idea_id=i.id AND dw.action IN ('Approved','Rejected','Returned','Reviewed')) AS decider_ids,
             -- Whether an approved idea has actually reached the QC tool. This
             -- list names its columns rather than using i.*, so the board would
             -- otherwise be the one screen where the "In QC" mark never appeared.
@@ -267,15 +268,17 @@ export async function board(db, user, sort) {
     // same shape the detail view uses, so it is turned into that here.
     idea.co_suggesters = String(idea.co_ids || '').split(',').filter(Boolean).map((id) => ({ id: Number(id) }));
     delete idea.co_ids;
-    idea.viewer_inside = isInsideIdea(user, idea);
+    idea.viewer_inside = isInsideIdea(user, idea, mode);
     idea.solution_summary = summariseSolution(idea.proposed_solution);
     idea.situation_summary = previewText(idea.present_situation, previewChars);
     idea.solution_redacted = !canReadSolution(user, idea, mode);
+    delete idea.decider_ids;
     idea.proposed_solution = null;
     idea.present_situation = null;
 
-    // And the organisation's own rule about what a colleague outside an idea may read.
-    if (idea.solution_redacted) {
+    // And the organisation's own rule about what a colleague outside an idea may read - for
+    // everyone outside it, as on the detail view (not only when the solution is redacted).
+    if (!idea.viewer_inside) {
       if (!sections.includes('solution')) {
         idea.solution_summary = null;
         idea.solution_hidden_by_policy = true;
