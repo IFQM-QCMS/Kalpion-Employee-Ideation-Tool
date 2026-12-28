@@ -5,6 +5,7 @@ import { closeAllPools } from './src/database/tenant.js';
 import { startScheduler, stopScheduler } from './src/workers/scheduler.js';
 import { platformMailReady, verifyPlatformMail } from './src/services/mailerService.js';
 import logger from './src/utils/logger.js';
+import { backfillAttribution } from './src/services/activityService.js';
 import { smsTemplateWarnings } from './src/config/index.js';
 import { effectiveProvider, kaleyraMissing } from './src/services/smsService.js';
 import { templateStatus } from './src/config/smsTemplates.js';
@@ -20,6 +21,8 @@ const server = app.listen(config.port, () => {
   // Started here rather than at import time, so a process that fails to bind its port does
   // not spend fifteen seconds sending email on the way out.
   startScheduler();
+  // Older sign-in rows get their organisation (see activityService.attribute). Idempotent.
+  backfillAttribution();
 
   // Say at boot whether the platform can send mail.
   if (!platformMailReady()) {

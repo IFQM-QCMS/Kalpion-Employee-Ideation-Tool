@@ -2072,4 +2072,12 @@ export default {
   'la.col_where':'कुठून (अंदाजे) · उपकरण',
   'la.unknown_place':'ठिकाण अज्ञात',
   'review.admin_assigned':'वरच्या {n} कल्पना तुमच्या निर्णयाची वाट पाहत आहेत: संस्थेत त्यांच्या लेखकापेक्षा वर कोणी नाही, म्हणून अंतिम मंजुरीदार म्हणून तुम्ही निर्णय घ्याल.',
+  'la.kpi_online_now':'आता ऑनलाइन',
+  'la.online_title':'आता ऑनलाइन',
+  'la.online_hint':'गेल्या 5 मिनिटांत Kalpion वापरले, साइन इन कधीही केले असो',
+  'la.online_none':'सध्या कोणीही Kalpion वापरत नाही.',
+  'la.online_seen':'सक्रिय {time}',
+  'la.unknown_account':'असे खाते नाही',
+  'lb.no_dept':'विभाग नमूद नाही',
+  'lb.pod_idea':'{n} कल्पना',
 };

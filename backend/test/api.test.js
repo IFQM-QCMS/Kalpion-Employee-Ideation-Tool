@@ -6447,3 +6447,38 @@ test('reading rules apply to every role: an uninvolved manager reads only what c
   assert.ok((own.data.idea || own.data).proposed_solution);
   await api('POST', '/api/settings', { token: AADMIN, body: { solution_visibility: 'authors_reviewers', employee_visible_sections: 'solution' } });
 });
+
+test('login activity: failed and locked-out attempts carry their organisation', async () => {
+  await makeReviewer('act.lock@orga.test', 'employee', '+919555124003', 'ACTLCK');
+  // No organisation code typed - the lockout path stops before it resolves one.
+  for (let i = 0; i < 7; i++) {
+    await api('POST', '/api/auth/login', { body: { email: 'act.lock@orga.test', password: 'wrong-password-' + i } });
+  }
+  await new Promise((r) => setTimeout(r, 400));
+  const rows = await sql('ifqm_test_master',
+    "SELECT outcome, tenant_id FROM ifqm_test_master.platform_login_activity WHERE actor_email = 'act.lock@orga.test'");
+  assert.ok(rows.length >= 7, 'every attempt is recorded');
+  assert.ok(rows.some((r) => r.outcome === 'lockout'), 'and the lockout too');
+  for (const r of rows) assert.equal(Number(r.tenant_id), Number(tenantAId), `${r.outcome} row has the organisation`);
+
+  // The search runs on the server, and the tiles follow the organisation filter.
+  const res = await api('GET', `/api/platform/activity?actor_type=all&limit=200&q=act.lock&tenant_id=${tenantAId}`, { token: PA });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.ok(res.data.activity.length >= 7);
+  assert.ok(res.data.activity.every((r) => r.actor_email === 'act.lock@orga.test'));
+  const [c] = await sql('ifqm_test_master',
+    `SELECT SUM(outcome='failure') f, SUM(outcome='lockout') l FROM ifqm_test_master.platform_login_activity
+      WHERE tenant_id = ${tenantAId} AND created_at >= NOW() - INTERVAL 24 HOUR`);
+  assert.equal(res.data.last_24h.failures, Number(c.f));
+  assert.equal(res.data.last_24h.lockouts, Number(c.l));
+});
+
+test('login activity: "online now" lists people using the app, whenever they signed in', async () => {
+  await api('GET', '/api/notifications', { token: AUSER });
+  const res = await api('GET', `/api/platform/activity?actor_type=tenant_user&tenant_id=${tenantAId}`, { token: PA });
+  const me = res.data.online.people.find((p) => p.email === 'user@orga.test');
+  assert.ok(me, 'an active user is online');
+  assert.equal(Number(me.tenant_id), Number(tenantAId));
+  const staff = await api('GET', '/api/platform/activity?actor_type=platform_admin', { token: PA });
+  assert.ok(staff.data.online.people.every((p) => p.actor_type === 'platform_admin'), 'the type filter applies');
+});

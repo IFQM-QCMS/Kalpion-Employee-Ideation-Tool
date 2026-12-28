@@ -2197,4 +2197,12 @@ export default {
   'la.col_where':'Where from (approx.) · device',
   'la.unknown_place':'Place unknown',
   'review.admin_assigned':'{n} idea(s) at the top are waiting for YOUR decision: nobody in the organisation sits above their author, so you decide them as final approver.',
+  'la.kpi_online_now':'Online now',
+  'la.online_title':'Online now',
+  'la.online_hint':'Used Kalpion in the last 5 minutes, whenever they signed in',
+  'la.online_none':'Nobody is using Kalpion right now.',
+  'la.online_seen':'active {time}',
+  'la.unknown_account':'No such account',
+  'lb.no_dept':'No department set',
+  'lb.pod_idea':'{n} idea',
 };

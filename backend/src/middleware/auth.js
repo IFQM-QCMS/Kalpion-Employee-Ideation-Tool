@@ -2,6 +2,7 @@
 import config from '../config/index.js';
 import { verifyToken } from '../utils/jwt.js';
 import { resolveTenantBySlug, getTenantPool, heldForNonPayment } from '../database/tenant.js';
+import * as presence from '../services/presenceService.js';
 import { masterDb } from '../database/master.js';
 import { ApiError, unauthorized, forbidden } from '../utils/respond.js';
 import asyncHandler from '../utils/asyncHandler.js';
@@ -282,6 +283,7 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
     req.isPlatformAdmin = true;
     req.master = masterDb();
     req.user = await loadLivePlatformAdmin(req, payload);
+    markPresence(req, 'platform_admin');
     // An account that has not proved both channels may only prove them.
     enforcePlatformAdminVerification(req);
     // A platform admin belongs to no organisation, so req.db is deliberately never set for
@@ -317,6 +319,7 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
     await attachTenantDb(req, payload.org_slug);
     // Authoritative role/status come from the DB, not the 8-hour-old token.
     req.user = await loadLiveUser(req, payload);
+    markPresence(req, 'tenant_user');
     // A user still on their temporary password may only change it.
     enforcePasswordChange(req);
     // And an organisation whose paid period has run out is paused, with a message that says so
@@ -325,6 +328,22 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
   }
   next();
 });
+
+/** Live "who is online" for the platform console - see presenceService. Never throws. */
+function markPresence(req, type) {
+  try {
+    const u = req.user;
+    if (!u) return;
+    const id = type === 'platform_admin' ? String(u.id).replace(/^pa_/, '') : u.id;
+    const who = { type, id, tenantId: req.tenant?.id || null };
+    const path = String(req.originalUrl || req.url || '').split('?')[0];
+    if (path === '/api/auth/logout') { presence.drop(who); return; }
+    presence.touch({
+      ...who, name: u.name, email: u.email, role: u.role,
+      tenantName: req.tenant?.name || null, tenantSlug: req.tenant?.slug || null,
+    });
+  } catch { /* a live indicator must never break a request */ }
+}
 
 /** Role guard - mirrors PHP requireRole(...$roles). */
 export const requireRole = (...roles) => [

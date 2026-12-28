@@ -70,7 +70,7 @@ export default function PlatformLoginsPage() {
   const [tenantId, setTenantId] = useState('');
   const [tenants, setTenants] = useState([]);
   const [last24,  setLast24]  = useState({ successes: 0, failures: 0, lockouts: 0 });
-  const [lastHour, setLastHour] = useState({ people: 0, orgs: 0 });
+  const [online, setOnline] = useState({ count: 0, orgs: 0, people: [] });
   const [updatedAt, setUpdatedAt] = useState(null);
   const [freshIds, setFreshIds] = useState(() => new Set());
   const seen = useRef(null);
@@ -79,12 +79,19 @@ export default function PlatformLoginsPage() {
   const [outcome, setOutcome] = useState('');
   const [limit,   setLimit]   = useState(100);
   const [search,  setSearch]  = useState('');
+  // The search runs in the database (it used to filter only the rows already loaded, so an
+  // older sign-in looked missing). Typed text settles for a moment before it is sent.
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setQuery(search.trim()), 350);
+    return () => clearTimeout(id);
+  }, [search]);
 
   useEffect(() => {
     platformApi.tenants().then((r) => setTenants(r.data?.tenants || [])).catch(() => {});
   }, []);
 
-  useEffect(() => { seen.current = null; load(); /* eslint-disable-next-line */ }, [actorType, outcome, limit, tenantId]);
+  useEffect(() => { seen.current = null; load(); /* eslint-disable-next-line */ }, [actorType, outcome, limit, tenantId, query]);
 
   // Live: every 15 seconds while the tab is visible, and at once when it comes back.
   useEffect(() => {
@@ -98,23 +105,26 @@ export default function PlatformLoginsPage() {
       window.removeEventListener('focus', tick);
     };
     /* eslint-disable-next-line */
-  }, [actorType, outcome, limit, tenantId]);
+  }, [actorType, outcome, limit, tenantId, query]);
 
   async function load(quiet = false) {
     if (!quiet) { setLoading(true); setError(''); }
     try {
-      const res = await platformApi.activity({ actor_type: actorType, outcome, limit, tenant_id: tenantId || undefined });
+      const res = await platformApi.activity({ actor_type: actorType, outcome, limit, tenant_id: tenantId || undefined, q: query || undefined });
       if (res.data.success) {
         const list = res.data.activity || [];
         // Highlight rows that arrived since the last look.
         if (seen.current) {
           const fresh = new Set(list.filter((r) => !seen.current.has(r.id)).map((r) => r.id));
-          if (fresh.size) setFreshIds(fresh);
+          if (fresh.size) {
+            setFreshIds(fresh);
+            setTimeout(() => setFreshIds(new Set()), 8000);
+          }
         }
         seen.current = new Set(list.map((r) => r.id));
         setRows(list);
         setLast24(res.data.last_24h || { successes: 0, failures: 0, lockouts: 0 });
-        setLastHour(res.data.last_hour || { people: 0, orgs: 0 });
+        setOnline(res.data.online || { count: 0, orgs: 0, people: [] });
         setUpdatedAt(new Date());
         setError('');
       } else if (!quiet) setError(res.data.error || t('msg.fail_load'));
@@ -124,20 +134,15 @@ export default function PlatformLoginsPage() {
     setLoading(false);
   }
 
-  const filtered = rows.filter((r) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return [r.actor_name, r.actor_email, r.ip, r.location, r.tenant_slug, r.tenant_name]
-      .some((v) => String(v || '').toLowerCase().includes(q));
-  });
+  const filtered = rows;
 
   // Twenty to a page. The export below still writes every filtered row, so paging changes
   // what is drawn and never what is taken away.
   const pager = usePager(filtered);
-  useEffect(() => { pager.reset(); /* eslint-disable-next-line */ }, [search, outcome, limit]);
+  useEffect(() => { pager.reset(); /* eslint-disable-next-line */ }, [query, outcome, limit, actorType, tenantId]);
 
   function exportCsv() {
-    const cols = ['created_at', 'actor_name', 'actor_email', 'tenant_slug', 'outcome',
+    const cols = ['created_at', 'actor_type', 'actor_name', 'actor_email', 'tenant_name', 'tenant_slug', 'outcome',
       'location', 'ip', 'network', 'user_agent'];
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const csv = [cols.join(','), ...filtered.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\r\n');
@@ -145,7 +150,7 @@ export default function PlatformLoginsPage() {
   }
 
   const kpis = [
-    [t('la.kpi_active_hour'), lastHour.people, 'var(--info)', 'var(--info-light)'],
+    [t('la.kpi_online_now'), online.count, 'var(--info)', 'var(--info-light)'],
     [t('la.kpi_success_24h'), last24.successes, 'var(--success)', 'var(--success-light)'],
     [t('la.kpi_failed_24h'),  last24.failures,  'var(--warning)', 'var(--warning-light)'],
     [t('la.kpi_lockouts_24h'), last24.lockouts, 'var(--danger)',  'var(--danger-light)'],
@@ -163,6 +168,36 @@ export default function PlatformLoginsPage() {
         {kpis.map(([label, val, color], i) => (
           <StatTile key={label} label={label} value={val ?? 0} tone={toneOf(color)} icon={['users', 'check', 'alert', 'pause'][i]} />
         ))}
+      </div>
+
+      {/* Who is in Kalpion right now - anyone who used it in the last five minutes, whenever
+          they signed in. Follows the type and organisation filters below. */}
+      <div className="card" style={{ marginTop: 18 }}>
+        <div className="la-online-head">
+          <strong>{t('la.online_title')}</strong>
+          <span style={{ color: 'var(--subtle)', fontSize: 12.5 }}>{t('la.online_hint')}</span>
+        </div>
+        {online.people.length === 0
+          ? <div style={{ color: 'var(--subtle)', fontSize: 13, marginTop: 8 }}>{t('la.online_none')}</div>
+          : (
+            <div className="la-online">
+              {online.people.map((p) => (
+                <div className="la-online-row" key={`${p.actor_type}:${p.tenant_id}:${p.actor_id}`}>
+                  <span className="live-dot"><i /></span>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="la-name" title={p.email || ''}>{p.name || p.email}</div>
+                    <div className="la-email">
+                      {p.actor_type === 'platform_admin' ? t('la.ifqm_staff') : (p.tenant_name || '-')}
+                      {p.role && p.actor_type !== 'platform_admin' ? ` · ${t('role.' + p.role) !== 'role.' + p.role ? t('role.' + p.role) : p.role}` : ''}
+                    </div>
+                  </div>
+                  <span className="la-email" style={{ marginLeft: 'auto', whiteSpace: 'nowrap' }}>
+                    {t('la.online_seen', { time: timeAgo(p.last_seen, t) })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
       </div>
 
       <div className="card la-filters" style={{ marginTop: 18 }}>
@@ -233,7 +268,8 @@ export default function PlatformLoginsPage() {
                 <td style={{ fontSize: 12.5 }}>
                   {r.actor_type === 'platform_admin'
                     ? <span className="pill pill-info">{t('la.ifqm_staff')}</span>
-                    : (r.tenant_name || r.tenant_slug || '-')}
+                    : (r.tenant_name || r.tenant_slug
+                      || <span style={{ color: 'var(--subtle)' }}>{t('la.unknown_account')}</span>)}
                 </td>
                 <td><OutcomeBadge outcome={r.outcome} t={t} /></td>
                 <td className="la-where">

@@ -12,6 +12,7 @@ export const loginActivity = asyncHandler(async (req, res) =>
     limit: req.query.limit,
     outcome: req.query.outcome || '',
     tenantId: req.query.tenant_id || null,
+    q: req.query.q || '',
     // Defaults to IFQM staff. 'all' is what the notification feed asks for.
     actorType: req.query.actor_type || 'platform_admin',
   }))

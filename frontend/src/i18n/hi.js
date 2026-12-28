@@ -2076,4 +2076,12 @@ export default {
   'la.col_where':'कहाँ से (अनुमानित) · डिवाइस',
   'la.unknown_place':'स्थान अज्ञात',
   'review.admin_assigned':'ऊपर के {n} विचार आपके निर्णय की प्रतीक्षा में हैं: संगठन में उनके लेखक से ऊपर कोई नहीं है, इसलिए अंतिम अनुमोदक के रूप में आप निर्णय लेंगे।',
+  'la.kpi_online_now':'अभी ऑनलाइन',
+  'la.online_title':'अभी ऑनलाइन',
+  'la.online_hint':'पिछले 5 मिनट में Kalpion का उपयोग किया, चाहे कभी भी साइन इन किया हो',
+  'la.online_none':'अभी कोई Kalpion का उपयोग नहीं कर रहा है।',
+  'la.online_seen':'सक्रिय {time}',
+  'la.unknown_account':'ऐसा कोई खाता नहीं',
+  'lb.no_dept':'विभाग तय नहीं',
+  'lb.pod_idea':'{n} विचार',
 };

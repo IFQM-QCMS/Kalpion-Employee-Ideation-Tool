@@ -104,7 +104,7 @@ function Podium({ rows, meId, t }) {
               <div className="pod-dept">{u.department && u.department !== '-' ? u.department : ''}</div>
               {String(u.id) === String(meId) && <div className="you">{t('lb.you')}</div>}
               <div className="pod-stats">
-                <span className="pod-stat">{t('lb.pod_ideas', { n: Number(u.idea_count) || 0 })}</span>
+                <span className="pod-stat">{t(Number(u.idea_count) === 1 ? 'lb.pod_idea' : 'lb.pod_ideas', { n: Number(u.idea_count) || 0 })}</span>
                 {Number(u.implemented_count) > 0 && <span className="pod-stat">{t('lb.pod_impl', { n: Number(u.implemented_count) })}</span>}
               </div>
             </div>
@@ -434,10 +434,10 @@ export default function LeaderboardPage() {
           <ChartCard title={t('lb.by_dept')} subtitle={t('ph.lb_dept_sub')}
             figure={fmtNum(depts.reduce((a, d) => a + (Number(d.dept_points) || 0), 0))} figureLabel={t('ph.points_total')}
             tableLabel={t('viz.table')} chartLabel={t('viz.chart')}
-            table={{ columns: [t('ph.department'), t('ph.points')], rows: depts.map((d) => [d.department || '-', fmtNum(d.dept_points || 0)]) }}>
+            table={{ columns: [t('ph.department'), t('ph.points')], rows: depts.map((d) => [(d.department && d.department !== '-' ? d.department : t('lb.no_dept')), fmtNum(d.dept_points || 0)]) }}>
             <div id="lb-departments">
               {depts.length
-                ? <BarList data={depts.map((d) => ({ label: d.department || '-', value: Number(d.dept_points) || 0 }))} max={maxDpt} unit={` ${t('ph.pts')}`} />
+                ? <BarList data={depts.map((d) => ({ label: (d.department && d.department !== '-' ? d.department : t('lb.no_dept')), value: Number(d.dept_points) || 0 }))} max={maxDpt} unit={` ${t('ph.pts')}`} />
                 : <div className="empty-state">{t('viz.no_data')}</div>}
             </div>
           </ChartCard>
