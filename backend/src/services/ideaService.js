@@ -1077,6 +1077,8 @@ export async function submitOrDraft(db, user, action, b) {
       title, present_situation: sit, proposed_solution: sol,
       impact_areas: impacts, impact_level: impLvl,
       tangible_benefit: tangible, intangible_benefit: intang,
+      benefits_expected: benefitsExpected, investment_required: investment,
+      feasibility, time_required: timeRequired,
       co_suggester_count: coIds.length,
     });
   } catch {

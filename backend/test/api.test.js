@@ -6886,3 +6886,27 @@ test('a stage the author\'s own line passes over is skipped, not opened to every
     assert.equal(r.status, 403, 'a manager from elsewhere cannot decide it');
   }
 });
+
+test('rule-based idea score: junk scores low, a concrete quantified fix scores high, reasons say how to improve', async () => {
+  const { scoreIdeaWithBreakdown, buildReason } = await import('../src/services/ideaScoring.js');
+  const junk = scoreIdeaWithBreakdown({ title: 'asdf', present_situation: 'asdfgh jkl qwerty asdf asdf asdf', proposed_solution: 'sdfsdf dfgdfg', impact_level: 'High', impact_areas: 'Cost,Quality,Safety' });
+  assert.ok(junk.score <= 10, `gibberish ${junk.score}`);
+  const buzz = scoreIdeaWithBreakdown({ title: 'Improve', present_situation: 'The process needs improvement and should be improved to increase productivity.', proposed_solution: 'Optimize the process and enhance efficiency to make it better.', impact_level: 'High', impact_areas: 'Productivity,Cost' });
+  assert.ok(buzz.score <= 35, `buzzwords ${buzz.score}`);
+  const sit = 'Oil leaks from hydraulic press 3 and makes the floor slippery for operators.';
+  const copy = scoreIdeaWithBreakdown({ title: 'Leak', present_situation: sit, proposed_solution: sit, impact_level: 'Medium', impact_areas: 'Safety' });
+  assert.ok(copy.score <= 30, `copied ${copy.score}`);
+  const hire = scoreIdeaWithBreakdown({ title: 'Staff', present_situation: 'The packing section is always behind schedule and orders get delayed.', proposed_solution: 'Hire more people for packing and give more budget.', impact_level: 'High', impact_areas: 'Delivery' });
+  const strong = scoreIdeaWithBreakdown({
+    title: 'Poka-yoke fixture', impact_level: 'High', impact_areas: 'Quality,Cost', investment_required: 'Rs 2,000', feasibility: 'High',
+    present_situation: 'On the welding line about 12 brackets per shift are welded upside down because left and right brackets look the same. Each reject costs Rs 450.',
+    proposed_solution: 'Add a locating pin to the welding fixture so a bracket only fits the right way round. Pilot it on fixture 2 for two weeks, then fit the others. Maintenance can make the pins in-house.',
+    tangible_benefit: 'Rejects from 12 to 0 per shift, about Rs 3 lakh a year',
+  });
+  assert.ok(strong.score >= 75 && strong.score <= 92, `strong ${strong.score}`);
+  assert.ok(hire.score < strong.score - 30, `"hire more" ${hire.score} vs strong ${strong.score}`);
+  // A big "High" claim with nothing behind it does not buy impact.
+  const claim = scoreIdeaWithBreakdown({ title: 'AI', present_situation: 'Manual work is slow in our department.', proposed_solution: 'Fully automate everything with AI and IoT sensors and a real-time cloud dashboard to eliminate all errors.', impact_level: 'High', impact_areas: 'Cost,Quality,Productivity,Delivery,Safety' });
+  assert.ok(claim.breakdown.impact <= 10 && claim.score < 50, `unbacked claim ${claim.score}`);
+  assert.match(buildReason(hire), /raise the score/i);
+});
