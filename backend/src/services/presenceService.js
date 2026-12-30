@@ -29,6 +29,31 @@ export function touch({ type, id, name = null, email = null, role = null, tenant
     last: now,
   });
   if (seen.size > 5000 || Math.random() < 0.01) prune(now);
+  markActiveToday(type, id, tenantId);
+}
+
+/*
+ * Daily active users: one row per person per (India) day, written the first time they are
+ * seen that day. Remembered in memory so it is one INSERT per person per day, not per request.
+ */
+const activeToday = new Set();
+let activeDayKey = '';
+const indiaDay = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+
+function markActiveToday(type, id, tenantId) {
+  const day = indiaDay();
+  if (day !== activeDayKey) { activeToday.clear(); activeDayKey = day; }
+  const key = `${type}:${tenantId || 0}:${id}`;
+  if (activeToday.has(key)) return;
+  activeToday.add(key);
+  import('../database/master.js')
+    .then(({ masterDb }) => masterDb().execute(
+      'INSERT IGNORE INTO platform_daily_active (day, actor_type, tenant_id, actor_id) VALUES (?,?,?,?)',
+      [day, type, Number(tenantId) || 0, String(id).slice(0, 40)]
+    ))
+    // Never breaks the request itself, and is not retried on every request if the table is
+    // briefly unavailable - one missed row costs far less than hammering the database.
+    .catch(() => {});
 }
 
 /** Signed out: off the list at once rather than five minutes later. */
@@ -60,6 +85,6 @@ export function online({ actorType = 'all', tenantId = null } = {}) {
   };
 }
 
-export function _reset() { seen.clear(); }
+export function _reset() { seen.clear(); activeToday.clear(); }
 
 export default { touch, drop, online };

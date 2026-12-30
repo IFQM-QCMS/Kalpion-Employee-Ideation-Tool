@@ -26,6 +26,7 @@ router.delete('/plans/:id', billing.retirePlan);      // retires, never deletes
 router.get('/tenants/:id/subscription', billing.subscription);
 router.post('/tenants/:id/plan', billing.assignPlan);
 router.post('/tenants/:id/trial', billing.setTrial);
+router.post('/tenants/:id/price', billing.setPrice);
 router.post('/tenants/:id/mark-paid', billing.markPaid);
 // Pay as you go: what a month metered, and closing it so the figure stops moving.
 router.get('/tenants/:id/usage', billing.usage);
@@ -40,6 +41,7 @@ router.post('/billing/gateway/test', heavyLimiter, billing.gatewayTest);
 // Sweep everyone whose period has ended. ?dry_run=1 reports without changing.
 router.post('/billing/sweep', billing.sweep);
 router.post('/billing/send-invoices', billing.sendMonthlyInvoices);
+router.post('/billing/renewal-reminders', billing.renewalReminders);
 
 router.get('/tenants', platform.tenants);                       // action=tenants
 router.get('/tenants/:id', platform.tenantDetail);              // action=tenant_detail
@@ -92,6 +94,8 @@ router.delete('/registrations/whitelist/:id', registrations.whitelistRemove);
 router.get('/activity', platform.loginActivity);   // §12.12 sign-in feed
 
 router.get('/health', platform.health);
+// Server load, who is online, busiest hours and storage per organisation.
+router.get('/system', platform.systemOverview);
 
 // Support queue - every tenant's tickets, plus IFQM-only internal notes.
 router.get('/tickets', support.platformList);

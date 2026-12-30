@@ -4,6 +4,7 @@ import { useToast } from '../context/ToastContext';
 import { platformApi } from '../services/api';
 import { fmtDate, fmtDateTime } from '../utils/helpers';
 import InfoDot from './InfoDot';
+import { TermsModal } from '../pages/PlatformBillingPage';
 
 // Everything about one organisation, in one place.
 
@@ -54,7 +55,7 @@ const STATE_STYLE = {
   exempt:   { bg: 'var(--chip-bg)',       fg: 'var(--text-muted)' },
 };
 
-export default function OrgProfilePanel({ tenantId, registration, usage, roiTotal, lastIdeaAt, activity }) {
+export default function OrgProfilePanel({ tenantId, orgName, registration, usage, roiTotal, lastIdeaAt, activity }) {
   const { t } = useLang();
   const { showToast } = useToast();
 
@@ -63,9 +64,7 @@ export default function OrgProfilePanel({ tenantId, registration, usage, roiTota
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const [planId, setPlanId] = useState('');
-  const [trialDays, setTrialDays] = useState('');
-  const [note, setNote] = useState('');
+  const [editing, setEditing] = useState(null);   // 'plan' | 'trial' | 'paid'
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [tenantId]);
 
@@ -78,8 +77,6 @@ export default function OrgProfilePanel({ tenantId, registration, usage, roiTota
       ]);
       if (subRes.status === 'fulfilled' && subRes.value.data.success) {
         setSub(subRes.value.data);
-        setPlanId(String(subRes.value.data.plan?.id || ''));
-        setTrialDays(String(subRes.value.data.subscription?.trial_days ?? ''));
       }
       // Losing the plan list must not blank the subscription panel with it.
       if (planRes.status === 'fulfilled' && planRes.value.data.success) {
@@ -121,7 +118,8 @@ export default function OrgProfilePanel({ tenantId, registration, usage, roiTota
                 <span style={{ fontSize: 13 }}>
                   <strong>{plan.name}</strong>
                   <span style={{ color: 'var(--text-muted)' }}>
-                    {' '}· {money(plan.total_rupees)} {plan.cycle_label.toLowerCase()}
+                    {plan.is_lifetime ? ' · lifetime' : <>{' '}· {money(plan.total_rupees)} {plan.cycle_label.toLowerCase()}</>}
+                    {plan.custom_price && <> (custom price; plan price {money(plan.list_amount_rupees)})</>}
                   </span>
                 </span>
               )}
@@ -144,50 +142,16 @@ export default function OrgProfilePanel({ tenantId, registration, usage, roiTota
               </div>
             </div>
 
-            {/* Controls. Deliberately plain: this is a decision a person makes on a phone call, not a workflow. */}
-            <div style={{
-              marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)',
-              display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end',
-            }}>
-              <div className="form-group" style={{ margin: 0, minWidth: 200 }}>
-                <label style={{ fontSize: 12 }}>Plan</label>
-                <select className="form-control" value={planId} onChange={(e) => setPlanId(e.target.value)}>
-                  <option value="">Choose a plan...</option>
-                  {plans.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} - {money(p.total_rupees)} {p.cycle_label.toLowerCase()}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="form-group" style={{ margin: 0, width: 130 }}>
-                <label style={{ fontSize: 12 }}>Trial days<InfoDot term="trial_days" /></label>
-                <input className="form-control" value={trialDays} inputMode="numeric"
-                  onChange={(e) => setTrialDays(e.target.value)} placeholder="14" />
-              </div>
-              <div className="form-group" style={{ margin: 0, flex: '1 1 200px' }}>
-                <label style={{ fontSize: 12 }}>Note (optional)</label>
-                <input className="form-control" value={note} onChange={(e) => setNote(e.target.value)}
-                  placeholder="What was agreed" />
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-              <button className="btn btn-primary btn-sm" disabled={busy || !planId}
-                onClick={() => run(() => platformApi.assignPlan(tenantId, {
-                  plan_id: planId, trial_days: trialDays, note,
-                }), 'Plan applied.')}>
-                {plan ? 'Change plan' : 'Assign plan'}
+            {/* One window for every billing decision - the same one the Payments page uses, so the
+                two places can never behave differently. */}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+              <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => setEditing('plan')}>
+                {plan ? 'Change plan or price' : 'Assign plan'}
               </button>
-              <button className="btn btn-outline btn-sm" disabled={busy}
-                onClick={() => run(() => platformApi.setTrial(tenantId, {
-                  trial_days: trialDays, note,
-                }), 'Trial updated.')}>
-                Set trial to {trialDays || 0} day(s)
+              <button className="btn btn-outline btn-sm" disabled={busy} onClick={() => setEditing('trial')}>
+                Free trial
               </button>
-              <button className="btn btn-outline btn-sm" disabled={busy || !plan}
-                onClick={() => run(() => platformApi.markPaid(tenantId, { periods: 1, note }),
-                  'Payment recorded.')}>
+              <button className="btn btn-outline btn-sm" disabled={busy || !plan || plan.is_lifetime} onClick={() => setEditing('paid')}>
                 Record payment
               </button>
             </div>
@@ -196,6 +160,20 @@ export default function OrgProfilePanel({ tenantId, registration, usage, roiTota
               days from now. Recording a payment extends the period and reinstates an organisation
               that was held for non-payment.
             </div>
+            {editing && (
+              <TermsModal
+                org={{
+                  id: Number(tenantId),
+                  name: orgName || r?.company_name || 'Organisation',
+                  plan: plan || null,
+                  billing: { ...(s || {}), trial_days: s?.trial_days },
+                }}
+                initialTab={editing}
+                plans={plans}
+                onClose={() => setEditing(null)}
+                onSaved={async () => { setEditing(null); await load(); }}
+              />
+            )}
 
             {/* Usage against the plan's allowance. */}
             {sub?.quota?.monthly != null && (
@@ -319,6 +297,7 @@ export default function OrgProfilePanel({ tenantId, registration, usage, roiTota
               <Row label="Sector" value={r.sector} />
               <Row label="NIC activity code" value={r.nic_code} mono />
               <Row label="Employees (declared)" value={r.employee_count} />
+              <Row label="Expected Kalpion users" value={r.expected_users} />
               <Row label="Annual turnover" value={TURNOVER_LABEL[r.annual_turnover_band] || r.annual_turnover_band} />
               <Row label="Year established" value={r.year_established} />
               <Row label="Website" value={r.website} />

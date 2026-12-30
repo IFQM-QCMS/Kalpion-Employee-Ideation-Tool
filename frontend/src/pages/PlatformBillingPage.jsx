@@ -136,6 +136,17 @@ export default function PlatformBillingPage() {
     setBusy(false);
   }
 
+  async function sendReminders() {
+    setBusy(true);
+    try {
+      const r = await platformApi.sendRenewalReminders(false);
+      showToast(t('pb.reminders_sent', { n: r.data.reminded }), 'success');
+    } catch (err) {
+      showToast(err?.response?.data?.error || t('msg.network_error'), 'danger');
+    }
+    setBusy(false);
+  }
+
   async function triggerMonthlyInvoices() {
     if (!confirm(t('pb.invoices_confirm'))) return;
     setBusy(true);
@@ -233,7 +244,14 @@ export default function PlatformBillingPage() {
                         {o.plan ? (<>{o.plan.name}<div style={{ fontSize: 11, color: 'var(--subtle)' }}>{o.plan.cycle_label}</div></>)
                           : <span style={{ color: 'var(--danger)', fontWeight: 600 }}>{t('msgb.no_plan')}</span>}
                       </td>
-                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{o.plan ? money(o.plan.total_rupees) : '-'}</td>
+                      <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                        {o.plan ? (o.plan.is_lifetime ? '-' : money(o.plan.total_rupees)) : '-'}
+                        {o.plan?.custom_price && (
+                          <div style={{ fontSize: 11, color: 'var(--subtle)' }} title={t('pb.list_price', { amount: money(o.plan.list_amount_rupees) })}>
+                            {t('pb.custom_price')}
+                          </div>
+                        )}
+                      </td>
                       <td><span className={`pill ${badge.cls}`}>{badge.label}</span></td>
                       <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>{until ? fmtDate(until) : '-'}</td>
                       <td style={{ textAlign: 'right' }}>
@@ -257,6 +275,10 @@ export default function PlatformBillingPage() {
         <div className="pb-tool">
           <div><b>{t('pb.tool_invoices')}</b><div className="pb-tool-hint">{t('pb.tool_invoices_hint')}</div></div>
           <button className="btn btn-outline btn-sm" disabled={busy} onClick={triggerMonthlyInvoices}>{t('msgb.send_invoices')}</button>
+        </div>
+        <div className="pb-tool">
+          <div><b>{t('pb.tool_reminders')}</b><div className="pb-tool-hint">{t('pb.tool_reminders_hint', { n: s.warn_days })}</div></div>
+          <button className="btn btn-outline btn-sm" disabled={busy} onClick={sendReminders}>{t('pb.tool_reminders_btn')}</button>
         </div>
         <div className="pb-tool">
           <div><b>{t('pb.tool_sweep')}</b><div className="pb-tool-hint">{t('pb.tool_sweep_hint')}</div></div>
@@ -419,12 +441,15 @@ export function GatewayPanel() {
  * Manage one organisation: three jobs, one at a time - change the plan, set the trial, or
  * record a payment received outside Razorpay. Each says in words what will happen.
  */
-function TermsModal({ org, plans, initialTab = 'plan', onClose, onSaved }) {
+export function TermsModal({ org, plans, initialTab = 'plan', onClose, onSaved }) {
   const { t } = useLang();
   const { showToast } = useToast();
   const [tab, setTab] = useState(initialTab);
   const [planId, setPlanId] = useState(org.plan?.id ? String(org.plan.id) : '');
   const [trialDays, setTrialDays] = useState(String(org.billing.trial_days ?? ''));
+  // The plan tab: what THIS organisation pays per cycle, and how long it is free first.
+  const [price, setPrice] = useState(org.plan ? String(org.plan.amount_rupees ?? '') : '');
+  const [firstTrial, setFirstTrial] = useState('0');
   const [periods, setPeriods] = useState(1);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -443,6 +468,44 @@ function TermsModal({ org, plans, initialTab = 'plan', onClose, onSaved }) {
 
   const chosen = plans.find((p) => String(p.id) === planId);
   const TABS = [['plan', t('pb.m_tab_plan')], ['trial', t('pb.m_tab_trial')], ['paid', t('pb.m_tab_paid')]];
+
+  const samePlan = !!org.plan && String(org.plan.id) === planId;
+  const lifetime = !!chosen?.is_lifetime;
+  const payg = !!chosen?.is_payg;
+  const priceNum = price.trim() === '' ? null : Number(price.replace(/[^0-9.]/g, ''));
+  const priceBad = priceNum !== null && (!Number.isFinite(priceNum) || priceNum < 0);
+  const trialNum = Math.max(0, Math.min(365, parseInt(firstTrial, 10) || 0));
+  // The amount actually charged, GST applied the way the plan says.
+  const charged = (() => {
+    if (!chosen || lifetime) return 0;
+    const base = (priceNum ?? Number(chosen.amount_rupees)) || 0;
+    const rate = Number(chosen.gst_percent) || 0;
+    return chosen.gst_mode === 'excluded' ? base * (1 + rate / 100) : base;
+  })();
+  const firstDue = new Date(Date.now() + trialNum * 86400000);
+  // Blank, or the plan's own list price, both mean "no special price for this organisation".
+  const listPrice = chosen ? Number(chosen.amount_rupees) : null;
+  const wantedOverride = priceNum === null || priceNum === listPrice ? null : priceNum;
+  const currentOverride = org.plan?.custom_price ? Number(org.plan.amount_rupees) : null;
+  const priceChanged = samePlan && wantedOverride !== currentOverride;
+
+  // Picking a different plan starts from that plan's price; the box stays editable.
+  function pickPlan(id) {
+    setPlanId(id);
+    const p = plans.find((x) => String(x.id) === id);
+    if (org.plan && String(org.plan.id) === id) setPrice(String(org.plan.amount_rupees ?? ''));
+    else setPrice(p ? String(p.amount_rupees ?? '') : '');
+  }
+
+  function savePlan() {
+    const priceBody = wantedOverride === null ? '' : String(wantedOverride);
+    if (samePlan && trialNum === 0) {
+      return run(() => platformApi.setPrice(org.id, { price_rupees: priceBody, note }), t('pb.m_price_saved'));
+    }
+    return run(() => platformApi.assignPlan(org.id, {
+      plan_id: Number(planId), trial_days: lifetime || payg ? 0 : trialNum, price_rupees: priceBody, note,
+    }), t('msgb.m_plan_saved'));
+  }
 
   return (
     <div className="modal-overlay open" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -463,25 +526,66 @@ function TermsModal({ org, plans, initialTab = 'plan', onClose, onSaved }) {
             <>
               <div className="form-group">
                 <label>{t('msgb.m_plan')}<InfoDot term="billing_status" /></label>
-                <select className="form-control" value={planId} onChange={(e) => setPlanId(e.target.value)}>
+                <select className="form-control" value={planId} onChange={(e) => pickPlan(e.target.value)}>
                   <option value="">{t('msgb.m_plan_none')}</option>
                   {plans.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name} - {money(p.total_rupees)} {p.cycle_label}</option>
+                    <option key={p.id} value={p.id}>{p.name} - {p.cycle_label}{p.is_lifetime ? '' : ` (${t('pb.list_price', { amount: money(p.amount_rupees) })})`}</option>
                   ))}
                 </select>
-                {chosen && (
-                  <div className="pb-explain">
-                    {t('msgb.m_plan_hint', {
-                      base: money(chosen.base_rupees), gst: money(chosen.gst_rupees),
-                      total: money(chosen.total_rupees), users: chosen.max_users || t('bill.unlimited'),
-                    })}
-                  </div>
-                )}
               </div>
+
+              {chosen && !lifetime && (
+                <div className="form-group">
+                  <label htmlFor="pb-price">{payg ? t('pb.m_price_payg') : t('pb.m_price', { cycle: chosen.cycle_label.toLowerCase() })}</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: 260 }}>
+                    <span style={{ fontWeight: 700 }}>₹</span>
+                    <input id="pb-price" className="form-control" inputMode="decimal" value={price}
+                      placeholder={String(chosen.amount_rupees ?? '')}
+                      onChange={(e) => setPrice(e.target.value)} />
+                  </div>
+                  <div className="pb-explain">
+                    {t('pb.m_price_hint', { amount: money(chosen.amount_rupees) })}{' '}
+                    {Number(chosen.gst_percent) > 0
+                      ? (chosen.gst_mode === 'excluded'
+                        ? t('pb.m_price_gst_excl', { rate: Number(chosen.gst_percent) })
+                        : t('pb.m_price_gst_incl', { rate: Number(chosen.gst_percent) }))
+                      : ''}
+                  </div>
+                  {priceBad && <div className="pb-explain" style={{ color: 'var(--danger)' }}>{t('pb.m_price_bad')}</div>}
+                </div>
+              )}
+
+              {chosen && !lifetime && !payg && (
+                <div className="form-group">
+                  <label htmlFor="pb-first-trial">{t('pb.m_trial_first')}</label>
+                  <div className="tabs-inline" style={{ marginBottom: 8 }}>
+                    {[0, 7, 14, 30].map((n) => (
+                      <button key={n} type="button" className={`tab-pill ${String(n) === firstTrial ? 'active' : ''}`}
+                        onClick={() => setFirstTrial(String(n))}>{n === 0 ? t('pb.no_trial') : t('pb.n_days', { n })}</button>
+                    ))}
+                  </div>
+                  <input id="pb-first-trial" className="form-control" type="number" min="0" max="365" value={firstTrial}
+                    style={{ maxWidth: 160 }} onChange={(e) => setFirstTrial(e.target.value)} />
+                  <div className="pb-explain">{t('pb.m_trial_first_hint')}</div>
+                </div>
+              )}
+
+              {chosen && (
+                <div className="alert alert-info" style={{ fontSize: 13 }}>
+                  {lifetime ? t('pb.m_summary_lifetime')
+                    : payg ? t('pb.m_summary_payg', { amount: money(charged) })
+                      : samePlan && trialNum === 0 ? t('pb.m_summary_same', { amount: money(charged), cycle: chosen.cycle_label.toLowerCase() })
+                        : trialNum > 0
+                          ? t('pb.m_summary_trial', { days: trialNum, amount: money(charged), cycle: chosen.cycle_label.toLowerCase(), date: fmtDate(firstDue) })
+                          : t('pb.m_summary_now', { amount: money(charged), cycle: chosen.cycle_label.toLowerCase() })}
+                </div>
+              )}
+
               <NoteField t={t} note={note} setNote={setNote} />
-              <button className="btn btn-primary" disabled={busy || !planId || String(org.plan?.id || '') === planId}
-                onClick={() => run(() => platformApi.assignPlan(org.id, { plan_id: Number(planId), note }), t('msgb.m_plan_saved'))}>
-                {t('msgb.m_plan_btn')}
+              <button className="btn btn-primary"
+                disabled={busy || !planId || priceBad || (samePlan && trialNum === 0 && !priceChanged)}
+                onClick={savePlan}>
+                {samePlan && trialNum === 0 ? t('pb.m_save_price') : t('msgb.m_plan_btn')}
               </button>
             </>
           )}

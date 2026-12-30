@@ -122,3 +122,9 @@ export default {
   requestOwnPhoneChange, confirmOwnPhoneChange, updateAdminPhone,
   getMaintenance, updateMaintenance,
 };
+
+/** GET /api/platform/system - server load, who is online, activity by hour, storage per org. */
+export const systemOverview = asyncHandler(async (req, res) => {
+  const { overview } = await import('../services/systemStatsService.js');
+  return respond(res, await overview({ tz: String(req.query.tz || 'Asia/Kolkata').slice(0, 64) }));
+});

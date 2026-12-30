@@ -46,6 +46,7 @@ const PlatformRegistrationsPage = lazy(() => import('./pages/PlatformRegistratio
 const PlatformSettingsPage      = lazy(() => import('./pages/PlatformSettingsPage'));
 const PlatformLoginsPage        = lazy(() => import('./pages/PlatformLoginsPage'));
 const PlatformBillingPage       = lazy(() => import('./pages/PlatformBillingPage'));
+const PlatformSystemPage        = lazy(() => import('./pages/PlatformSystemPage'));
 const BillingPage               = lazy(() => import('./pages/BillingPage'));
 const PlatformPlansPage         = lazy(() => import('./pages/PlatformPlansPage'));
 const SupportPage               = lazy(() => import('./pages/SupportPage'));
@@ -189,6 +190,7 @@ function AppRoutes() {
         <Route path="/platform/logins"   element={<Page allow={PLATFORM}><PlatformLoginsPage /></Page>} />
         <Route path="/platform/plans"    element={<Page allow={PLATFORM}><PlatformPlansPage /></Page>} />
         <Route path="/platform/billing"  element={<Page allow={PLATFORM}><PlatformBillingPage /></Page>} />
+        <Route path="/platform/system"   element={<Page allow={PLATFORM}><PlatformSystemPage /></Page>} />
         <Route path="/platform/tenants/:id" element={<Page allow={PLATFORM}><PlatformTenantsPage /></Page>} />
         {/* Public legal pages - linked from the landing page and the sign-in screen. */}
         <Route path="/privacy" element={<LegalPage kind="privacy" />} />

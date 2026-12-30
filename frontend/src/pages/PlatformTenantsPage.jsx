@@ -148,6 +148,7 @@ export default function PlatformTenantsPage() {
           {/* Who this company is, what they are using, and what they pay. */}
           <OrgProfilePanel
             tenantId={id}
+            orgName={tenantName}
             registration={data.registration}
             usage={data.usage}
             roiTotal={data.roi_total}

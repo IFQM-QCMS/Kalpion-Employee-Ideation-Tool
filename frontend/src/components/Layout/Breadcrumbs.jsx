@@ -16,6 +16,7 @@ const TRAILS = {
   '/platform/settings':      [['/platform', 'nav.platform'], [null, 'nav.platform_settings']],
   '/platform/logins':        [['/platform', 'nav.platform'], [null, 'nav.login_activity']],
   '/platform/plans':         [['/platform', 'nav.platform'], [null, 'nav.plans']],
+  '/platform/system':        [['/platform', 'nav.platform'], [null, 'nav.system_usage']],
   '/rejected':               [['/all-ideas', 'nav.all_ideas'], [null, 'nav.rejected']],
   '/submit':                 [['/my-ideas', 'nav.my_ideas'], [null, 'form.submit_idea']],
 };

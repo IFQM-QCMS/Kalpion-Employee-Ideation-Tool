@@ -45,6 +45,7 @@ const PAGE_TITLES = {
   '/platform/settings':      'nav.platform_settings',
   '/platform/logins':        'nav.login_activity',
   '/platform/plans':         'nav.plans',
+  '/platform/system':        'nav.system_usage',
   '/billing':                'nav.billing',
 };
 

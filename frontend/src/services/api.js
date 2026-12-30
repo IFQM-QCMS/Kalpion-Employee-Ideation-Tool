@@ -512,11 +512,13 @@ export const platformApi = {
   subscription: (tenantId) => api.get(`/platform/tenants/${tenantId}/subscription`),
   assignPlan: (tenantId, data) => api.post(`/platform/tenants/${tenantId}/plan`, data),
   setTrial: (tenantId, data) => api.post(`/platform/tenants/${tenantId}/trial`, data),
+  setPrice: (tenantId, data) => api.post(`/platform/tenants/${tenantId}/price`, data),
   markPaid: (tenantId, data) => api.post(`/platform/tenants/${tenantId}/mark-paid`, data),
   // dry_run reports who would be held without changing anything.
   sweepBilling: (dryRun = false) =>
     api.post('/platform/billing/sweep', null, { params: dryRun ? { dry_run: 1 } : {} }),
   sendMonthlyInvoices: () => api.post('/platform/billing/send-invoices'),
+  sendRenewalReminders: (dryRun = false) => api.post(`/platform/billing/renewal-reminders${dryRun ? '?dry_run=1' : ''}`),
 
   admins: () => api.get('/platform/admins'),
   createAdmin: (data) => api.post('/platform/admins', data),
@@ -529,6 +531,7 @@ export const platformApi = {
   updateAdminPhone: (id, data) => api.put(`/platform/admins/${id}/phone`, data),
 
   health: () => api.get('/platform/health'),
+  system: (tz) => api.get('/platform/system', { params: { tz } }),
 
   // Support queue - every tenant's tickets, plus IFQM-only internal notes.
   tickets: (params) => api.get('/platform/tickets', { params }),

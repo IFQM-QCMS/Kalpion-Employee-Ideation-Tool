@@ -1303,12 +1303,16 @@ test('billing: a trial runs on the Trial plan, and that plan cannot be deleted',
 
   const [orgb] = await sql('ifqm_test_master', "SELECT id FROM ifqm_test_master.tenants WHERE slug='orgb'");
 
-  // A priced plan cannot be handed a trial period.
-  const refused = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, {
+  // A priced plan may now start with a free trial: the trial runs first, and nothing has been
+  // paid for yet, so the paid period does not run past the trial end.
+  const withTrial = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, {
     token: pa, body: { plan_id: paid.id, trial_days: 14 },
   });
-  assert.equal(refused.status, 400);
-  assert.match(refused.data.error, /paid plan/i);
+  assert.equal(withTrial.status, 200);
+  const [tr] = await sql('ifqm_test_master',
+    `SELECT billing_status, trial_ends_at, period_end FROM ifqm_test_master.tenants WHERE id=${orgb.id}`);
+  assert.equal(tr.billing_status, 'trial');
+  assert.equal(String(tr.period_end), String(tr.trial_ends_at), 'no paid period before anything is paid');
 
   // The Trial plan can.
   const allowed = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, {
@@ -1821,7 +1825,7 @@ test('an application needs its business identity, and nothing §13 calls optiona
     contact_email: 'rekha@nandiprecision.com', contact_phone: '+919812345680',
     gstin: '29ABCDE1234F1ZW', pan: 'ABCDE1234F',
     entity_type: 'private_limited', enterprise_category: 'small',
-    sector: 'Manufacturing', employee_count: '85', year_established: '2015',
+    sector: 'Manufacturing', employee_count: '85', expected_users: '40', year_established: '2015',
     accepted_terms: true,
   };
 
@@ -5165,6 +5169,7 @@ test('the sign-up form\'s own payload is enough to submit an application', async
     entity_type: 'private_limited',
     sector: 'Automotive & components',
     employee_count: 105,
+    expected_users: 60,
     year_established: 2011,
     accepted_terms: true,
     // Deliberately absent: enterprise_category. The form has no such field.
@@ -6481,4 +6486,168 @@ test('login activity: "online now" lists people using the app, whenever they sig
   assert.equal(Number(me.tenant_id), Number(tenantAId));
   const staff = await api('GET', '/api/platform/activity?actor_type=platform_admin', { token: PA });
   assert.ok(staff.data.online.people.every((p) => p.actor_type === 'platform_admin'), 'the type filter applies');
+});
+
+// ── Per-organisation pricing, free trials, renewal reminders, usage dashboard ───────────
+test('billing: each organisation can be charged its own amount, on any cycle, with a free trial first', async () => {
+  const [orgb] = await sql('ifqm_test_master', "SELECT id FROM ifqm_test_master.tenants WHERE slug='orgb'");
+  // A quarterly plan, GST included, list price Rs 9,000.
+  let res = await api('POST', '/api/platform/plans', {
+    token: PA,
+    body: { code: 'QTRTEST', name: 'Quarterly Test', tier: 'starter', amount_rupees: '9000',
+      billing_cycle: 'quarterly', gst_percent: 18, gst_mode: 'included', max_users: 50 },
+  });
+  assert.equal(res.status, 200);
+  const planId = res.data.plan_id;
+
+  // Assign it with a 10-day free trial and a negotiated Rs 6,000 per quarter.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, {
+    token: PA, body: { plan_id: planId, trial_days: 10, price_rupees: '6000' },
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  res = await api('GET', `/api/platform/tenants/${orgb.id}/subscription`, { token: PA });
+  assert.equal(res.data.subscription.state, 'trial');
+  assert.equal(res.data.subscription.days_left, 10);
+  assert.equal(res.data.plan.total_rupees, 6000, 'the organisation pays its own price');
+  assert.equal(res.data.plan.custom_price, true);
+  assert.equal(res.data.plan.list_amount_rupees, 9000);
+  assert.equal(res.data.warn_days, 7, 'org admins are warned from 7 days out');
+
+  // The overview shows the same price, and marks it as custom.
+  res = await api('GET', '/api/platform/billing/overview', { token: PA });
+  const row = res.data.organisations.find((o) => o.id === orgb.id);
+  assert.equal(row.plan.total_rupees, 6000);
+  assert.equal(row.plan.custom_price, true);
+  assert.equal(row.plan.billing_cycle, 'quarterly');
+
+  // Paying during the trial buys one quarter starting when the trial ends - not two.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/mark-paid`, { token: PA, body: { periods: 1 } });
+  assert.equal(res.status, 200);
+  res = await api('GET', `/api/platform/tenants/${orgb.id}/subscription`, { token: PA });
+  assert.equal(res.data.subscription.state, 'active');
+  assert.ok(Math.abs(res.data.subscription.days_left - (10 + 91)) <= 1,
+    `trial days plus one quarter, got ${res.data.subscription.days_left}`);
+
+  // Changing only the price leaves the dates alone.
+  const before = res.data.subscription.days_left;
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/price`, { token: PA, body: { price_rupees: '7500' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  res = await api('GET', `/api/platform/tenants/${orgb.id}/subscription`, { token: PA });
+  assert.equal(res.data.plan.total_rupees, 7500);
+  assert.equal(res.data.subscription.days_left, before);
+
+  // Clearing it goes back to the plan's own price; nonsense is refused.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/price`, { token: PA, body: { price_rupees: '' } });
+  assert.equal(res.status, 200);
+  res = await api('GET', `/api/platform/tenants/${orgb.id}/subscription`, { token: PA });
+  assert.equal(res.data.plan.total_rupees, 9000);
+  assert.equal(res.data.plan.custom_price, false);
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/price`, { token: PA, body: { price_rupees: 'abc' } });
+  assert.equal(res.status, 400);
+
+  // Only IFQM staff may set a price.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/price`, { token: BADMIN, body: { price_rupees: '1' } });
+  assert.ok([401, 403].includes(res.status));
+
+  // Trial days are validated, not silently turned into zero.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/trial`, { token: PA, body: { trial_days: 'soon' } });
+  assert.equal(res.status, 400);
+
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', plan_id=NULL, price_paise=NULL,
+            trial_ends_at=NULL, period_start=NULL, period_end=NULL, billing_note=NULL WHERE id=${orgb.id}`);
+});
+
+test('billing: a trial with no plan gives no paid period', async () => {
+  const [orgb] = await sql('ifqm_test_master', "SELECT id FROM ifqm_test_master.tenants WHERE slug='orgb'");
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', plan_id=NULL, period_start=NULL, period_end=NULL WHERE id=${orgb.id}`);
+  const res = await api('POST', `/api/platform/tenants/${orgb.id}/trial`, { token: PA, body: { trial_days: 5 } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const [row] = await sql('ifqm_test_master',
+    `SELECT billing_status, period_end FROM ifqm_test_master.tenants WHERE id=${orgb.id}`);
+  assert.equal(row.billing_status, 'trial');
+  assert.equal(row.period_end, null, 'a trial is not a paid year');
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', trial_days=0, trial_ends_at=NULL WHERE id=${orgb.id}`);
+});
+
+test('billing: org admins are reminded once in the last 7 days, and actually receive it', async () => {
+  const [orgb] = await sql('ifqm_test_master', "SELECT id, db_name FROM ifqm_test_master.tenants WHERE slug='orgb'");
+  const plans = (await api('GET', '/api/platform/plans', { token: PA })).data.plans;
+  const paid = plans.find((p) => p.billing_cycle === 'monthly' && Number(p.amount_paise) > 0);
+  let res = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, { token: PA, body: { plan_id: paid.id, trial_days: 5 } });
+  assert.equal(res.status, 200);
+
+  const count = async () => (await sql(orgb.db_name,
+    `SELECT COUNT(*) AS n FROM \`${orgb.db_name}\`.notifications WHERE title LIKE '%trial%' OR title LIKE '%renew%' OR title LIKE '%ends%'`))[0].n;
+  const n0 = Number(await count());
+
+  res = await api('POST', '/api/platform/billing/renewal-reminders?dry_run=1', { token: PA });
+  assert.equal(res.status, 200);
+  assert.ok(res.data.reminded >= 1, JSON.stringify(res.data));
+  assert.equal(Number(await count()), n0, 'a dry run tells nobody');
+
+  res = await api('POST', '/api/platform/billing/renewal-reminders', { token: PA });
+  assert.ok(res.data.reminded >= 1);
+  const n1 = Number(await count());
+  assert.ok(n1 > n0, 'the organisation admin gets a notice in the app');
+
+  // The same period is never reminded twice.
+  res = await api('POST', '/api/platform/billing/renewal-reminders', { token: PA });
+  assert.equal(Number(await count()), n1);
+
+  // The banner on their dashboard is fed by this.
+  // (org B's admin password is reset by an earlier case, so this reads the same service the
+  // /api/settings/subscription endpoint returns.)
+  const { subscriptionFor } = await import('../src/services/subscriptionService.js');
+  const mine = await subscriptionFor(orgb.id);
+  assert.equal(mine.subscription.days_left, 5);
+  assert.equal(mine.warn_days, 7);
+
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', plan_id=NULL, price_paise=NULL,
+            trial_ends_at=NULL, period_start=NULL, period_end=NULL, billing_note=NULL WHERE id=${orgb.id}`);
+});
+
+test('registration asks how many people will use Kalpion', async () => {
+  const { validateApplication } = await import('../src/services/registrationService.js');
+  const base = {
+    company_name: 'Hosur Gears', proposed_slug: 'hosurgears', contact_name: 'K. Mani',
+    contact_email: 'mani@hosurgears.com', contact_phone: '+919812345681',
+    gstin: '29ABCDE1234F1ZW', pan: 'ABCDE1234F', entity_type: 'private_limited',
+    sector: 'Manufacturing', employee_count: '120', expected_users: '45', year_established: '2010',
+    accepted_terms: true,
+  };
+  assert.equal(validateApplication(base).expected_users, 45);
+  assert.throws(() => validateApplication({ ...base, expected_users: '' }), /use Kalpion/i);
+  assert.throws(() => validateApplication({ ...base, expected_users: '0' }), /use Kalpion/i);
+  assert.throws(() => validateApplication({ ...base, expected_users: '2.5' }), /use Kalpion/i);
+});
+
+test('platform: the system page reports server load, people online, activity and storage', async () => {
+  // Signing in as an org user marks them active today.
+  await api('GET', '/api/auth/me', { token: AUSER });
+  await new Promise((r) => setTimeout(r, 300));
+  const res = await api('GET', '/api/platform/system?tz=Asia/Kolkata', { token: PA });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const d = res.data;
+  assert.ok(d.server.cpu.cores >= 1);
+  assert.ok(d.server.memory.total > 0);
+  assert.ok(d.online.users >= 1, 'the org user who just made a request is online');
+  assert.equal(d.activity.typical_day.length, 24);
+  assert.equal(d.activity.signins_by_hour.length, 24);
+  assert.ok(d.activity.active_users.today >= 1, 'daily active users are recorded');
+  const orga = d.storage.organisations.find((o) => o.slug === 'orga');
+  assert.ok(orga && orga.db_bytes > 0, 'each organisation\'s database size is measured');
+  assert.ok(d.storage.totals.all_bytes >= orga.db_bytes);
+
+  const { recordSample } = await import('../src/services/systemStatsService.js');
+  await recordSample();
+  const [s] = await sql('ifqm_test_master', 'SELECT COUNT(*) AS n FROM ifqm_test_master.platform_activity_samples');
+  assert.ok(Number(s.n) >= 1);
+
+  // Tenant admins cannot see it.
+  const denied = await api('GET', '/api/platform/system', { token: AADMIN });
+  assert.ok([401, 403].includes(denied.status));
 });
