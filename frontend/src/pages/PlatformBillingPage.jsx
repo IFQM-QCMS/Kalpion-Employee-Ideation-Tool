@@ -451,6 +451,8 @@ export function TermsModal({ org, plans, initialTab = 'plan', onClose, onSaved }
   const [price, setPrice] = useState(org.plan ? String(org.plan.amount_rupees ?? '') : '');
   const [firstTrial, setFirstTrial] = useState('0');
   const [periods, setPeriods] = useState(1);
+  // What was actually received, when it differs from price x periods (a discount, part payment).
+  const [received, setReceived] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -632,9 +634,19 @@ export function TermsModal({ org, plans, initialTab = 'plan', onClose, onSaved }
                     {' '}{t('msgb.m_paid_hint')}
                   </div>
                 </div>
+                <div className="form-group">
+                  <label htmlFor="pb-received">{t('pb.m_received')}</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, maxWidth: 260 }}>
+                    <span style={{ fontWeight: 700 }}>₹</span>
+                    <input id="pb-received" className="form-control" inputMode="decimal" value={received}
+                      placeholder={String(Number(org.plan.total_rupees) * periods)}
+                      onChange={(e) => setReceived(e.target.value)} />
+                  </div>
+                  <div className="pb-explain">{t('pb.m_received_hint')}</div>
+                </div>
                 <NoteField t={t} note={note} setNote={setNote} />
                 <button className="btn btn-primary" disabled={busy}
-                  onClick={() => run(() => platformApi.markPaid(org.id, { periods: Number(periods), note }), t('msgb.m_paid_saved'))}>
+                  onClick={() => run(() => platformApi.markPaid(org.id, { periods: Number(periods), note, amount_rupees: received.trim() }), t('msgb.m_paid_saved'))}>
                   {t('msgb.m_paid_btn')}
                 </button>
               </>

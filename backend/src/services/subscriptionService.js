@@ -598,7 +598,7 @@ export async function setTrialDays(tenantId, days, actor = null, note = '') {
 }
 
 /** Record that an organisation has paid for the next period. */
-export async function markPaid(tenantId, { periods = 1, note = '' } = {}, actor = null) {
+export async function markPaid(tenantId, { periods = 1, note = '', amountRupees, recordPayment = true } = {}, actor = null) {
   const id = Number(tenantId) || 0;
   const [[tenant]] = await masterDb().execute('SELECT * FROM tenants WHERE id = ? LIMIT 1', [id]);
   if (!tenant) throw notFound('Organisation not found.');
@@ -650,9 +650,38 @@ export async function markPaid(tenantId, { periods = 1, note = '' } = {}, actor 
     await record(id, 'reinstated', { note: 'Payment received' }, actor);
   }
 
+  /*
+   * A payment recorded by hand (cheque, bank transfer) is written to payment_attempts like an
+   * online one, with the amount, so revenue and the organisation's own payment history count
+   * it. Razorpay writes its own row first and calls this with recordPayment: false.
+   */
+  let paidPaise = null;
+  if (recordPayment) {
+    const eff = effectivePlan(plan, tenant);
+    const listedPaise = Math.round((Number(eff?.total_rupees) || 0) * 100) * n;
+    const given = parsePrice(amountRupees);
+    paidPaise = given == null ? listedPaise : given;
+    const rate = Number(plan?.gst_percent) || 0;
+    // GST portion of what was received, in the same way the plan treats its price.
+    const gstPaise = rate > 0 ? Math.round(paidPaise - paidPaise / (1 + rate / 100)) : 0;
+    try {
+      await masterDb().execute(
+        `INSERT INTO payment_attempts
+           (tenant_id, plan_id, order_ref, amount_paise, gst_paise, currency, periods, status,
+            actor_email, actor_name, note, paid_at)
+         VALUES (?,?,?,?,?, 'INR', ?, 'paid', ?, ?, ?, NOW())`,
+        [id, tenant.plan_id, `MANUAL-${id}-${Date.now()}`, paidPaise, gstPaise, n,
+          actor?.email || null, actor?.name ? String(actor.name).slice(0, 120) : null,
+          `Recorded by IFQM${note ? `: ${String(note).slice(0, 450)}` : ''}`]
+      );
+    } catch (e) {
+      logger.warn(`billing: manual payment row for tenant ${id} not written`, e.message);
+    }
+  }
+
   await record(id, 'marked_paid', {
     toPlanId: tenant.plan_id,
-    toValue: `paid to ${sqlDate(until).slice(0, 10)}`,
+    toValue: `paid to ${sqlDate(until).slice(0, 10)}${paidPaise != null ? ` (Rs ${(paidPaise / 100).toLocaleString('en-IN')})` : ''}`,
     note,
   }, actor);
 

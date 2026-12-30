@@ -8,6 +8,7 @@ import * as support from '../controllers/supportController.js';
 import * as registrations from '../controllers/registrationController.js';
 import * as billing from '../controllers/billingController.js';
 import * as messaging from '../controllers/messagingController.js';
+import * as insights from '../controllers/insightsController.js';
 import { requirePlatformAuth } from '../middleware/auth.js';
 import { heavyLimiter } from '../middleware/rateLimiter.js';
 
@@ -33,6 +34,16 @@ router.get('/tenants/:id/usage', billing.usage);
 router.post('/tenants/:id/usage/close', billing.closeUsageMonth);
 // Every organisation's billing state on one screen - the payments dashboard.
 router.get('/billing/overview', billing.overview);
+// Insights: organisation health, revenue (and the payments CSV for the accountant), comparison.
+router.get('/insights/health', insights.health);
+router.get('/insights/revenue', insights.revenue);
+router.get('/insights/payments.csv', insights.paymentsCsv);
+router.get('/insights/benchmark', insights.benchmark);
+// Announcements from IFQM to organisations.
+router.get('/announcements', insights.listAnnouncements);
+router.post('/announcements', insights.createAnnouncement);
+router.put('/announcements/:id', insights.updateAnnouncement);
+router.delete('/announcements/:id', insights.deleteAnnouncement);
 // The Razorpay merchant account. Platform-wide: IFQM holds one, every organisation pays
 // into it, and the key secret never leaves this server.
 router.get('/billing/gateway', billing.gatewayGet);

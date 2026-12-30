@@ -52,6 +52,8 @@ export function navOrder(user, t) {
     add('/platform/tickets',       t('nav.support_tickets'));
     add('/platform/plans',         t('nav.plans'));
     add('/platform/billing',       t('nav.billing'));
+    add('/platform/insights',      t('nav.insights'));
+    add('/platform/announcements', t('nav.announcements'));
     add('/platform/system',        t('nav.system_usage'));
     add('/platform/logins',        t('nav.login_activity'));
     add('/platform/settings',      t('nav.platform_settings'));

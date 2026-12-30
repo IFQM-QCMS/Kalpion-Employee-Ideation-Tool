@@ -66,6 +66,8 @@ export const markPaid = asyncHandler(async (req, res) =>
   respond(res, await subscriptionService.markPaid(req.params.id, {
     periods: req.body?.periods,
     note: req.body?.note || '',
+    // What was actually received; blank means the organisation's price x periods.
+    amountRupees: req.body?.amount_rupees,
   }, req.user))
 );
 

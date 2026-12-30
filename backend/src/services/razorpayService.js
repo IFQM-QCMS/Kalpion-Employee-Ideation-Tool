@@ -162,6 +162,7 @@ export async function verifyPayment({ orderId, paymentId, signature, tenant, act
   const result = await markPaid(tenant.id, {
     periods: attempt.periods,
     note: `Razorpay ${paymentId}`,
+    recordPayment: false,   // this payment's row was written above
   }, actor);
 
   logger.info(`razorpay: payment ${paymentId} verified for ${tenant.slug}`);

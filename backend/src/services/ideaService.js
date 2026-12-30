@@ -799,6 +799,7 @@ export async function get(db, user, id) {
     `SELECT i.*, u.name AS submitter_name, u.department, u.business_unit,
             u.avatar_initials, u.email AS submitter_email,
             m.name AS manager_name,
+            (SELECT name FROM users WHERE id = i.implementation_owner_id) AS implementation_owner_name,
             (SELECT COUNT(*) FROM idea_votes WHERE idea_id=i.id) AS vote_count,
             (SELECT ROUND(AVG(rating),1) FROM idea_votes WHERE idea_id=i.id) AS avg_rating,
             (SELECT vote_type FROM idea_community_votes WHERE idea_id=i.id AND user_id=?) AS user_community_vote
@@ -1426,6 +1427,11 @@ export async function reviewAction(db, user, b) {
   if (!ideaId || !['Approved', 'Rejected', 'Implemented', 'Returned'].includes(decision)) {
     throw badRequest('Choose a decision: approve, send back, reject or mark implemented.');
   }
+  // The author is told why. The screens already insisted on this; the API did not, so a bulk
+  // reject with the reason box left empty closed ideas with no feedback at all.
+  if (decision === 'Rejected' && !comment) {
+    throw badRequest('Give a reason for rejecting - the author will see it.');
+  }
   return withIdeaDecisionLock(db, ideaId,
     () => reviewActionLocked(db, user, ideaId, decision, comment, forwardTo));
 }
@@ -2046,7 +2052,30 @@ async function mayReopen(db, cfg, idea, user) {
   const mine = cfg.approvers.findIndex((a) => a.role === user.role);
   if (mine < 0) return false;
   const from = cfg.approvers.findIndex((a) => a.stage === rej.stage);
-  return from < 0 || mine >= from;
+  if (!(from < 0 || mine >= from)) return false;
+  /*
+   * Holding a senior enough role is not enough on its own: it has to be the author's own
+   * line. A team lead of another department could reopen (and so put back into review) an
+   * idea they could never have decided. Someone above the author in their reporting line may;
+   * so may anyone with the role when the author's line holds nobody with a chain role at all
+   * (reporting lines not set up), which is the old behaviour.
+   */
+  const people = await orgPeople(db);
+  const blocked = await blockedFor(db, people, idea.submitter_id, { ideaId: idea.id });
+  if (blocked.has(Number(user.id))) return false;
+  const chainRoles = new Set(cfg.approvers.map((x) => x.role));
+  const line = [];
+  const seen = new Set([Number(idea.submitter_id)]);
+  let cur = people.get(Number(idea.submitter_id));
+  for (let hop = 0; cur && hop < 50; hop++) {
+    const boss = people.get(Number(cur.manager_id) || 0);
+    if (!boss || seen.has(Number(boss.id))) break;
+    seen.add(Number(boss.id));
+    line.push(boss);
+    cur = boss;
+  }
+  if (line.some((p) => Number(p.id) === Number(user.id))) return true;
+  return !line.some((p) => chainRoles.has(p.role) && p.status === 'active');
 }
 
 /** Undo a rejection: the idea goes back into review at the stage it was rejected from. */
@@ -2066,7 +2095,7 @@ export async function reopenRejected(db, user, b) {
 
     const cfg = configForIdea(await getApprovalConfig(db), idea);
     if (!(await mayReopen(db, cfg, idea, user))) {
-      throw forbidden('Only the person who rejected this idea, or an approver at or above that stage, can reopen it.');
+      throw forbidden('Only the person who rejected this idea, or an approver above its author in their reporting line, can reopen it.');
     }
     const label = (k) => cfg.labels[k] || k;
 
@@ -2480,6 +2509,9 @@ export async function bulkReview(db, user, b) {
   if (!ideaIds.length || !['Approved', 'Rejected'].includes(decision)) {
     throw badRequest('idea_ids array and valid decision (Approved/Rejected) required.');
   }
+  if (decision === 'Rejected' && !comment) {
+    throw badRequest('Give a reason for rejecting - the authors will see it.');
+  }
 
   // This used to write `status = decision` straight onto every row.
   let processed = 0;
@@ -2511,9 +2543,16 @@ export function isRealDate(s) {
 }
 
 /** ROI and implementation belong to approved (or implemented) ideas only. */
-async function assertTrackable(db, ideaId, what) {
-  const [[row] = []] = await db.execute('SELECT status FROM ideas WHERE id=?', [ideaId]);
+async function assertTrackable(db, ideaId, what, user = null) {
+  const [[row] = []] = await db.execute('SELECT status, submitter_id FROM ideas WHERE id=?', [ideaId]);
   if (!row) throw notFound('Idea not found.');
+  // The savings figure feeds dashboards, reports and the leaderboard: the people who wrote the
+  // idea do not get to set it. An administrator still can (they never author-review).
+  if (user && !['admin', 'super_admin'].includes(user.role)) {
+    if (Number(row.submitter_id) === Number(user.id) || await isNamedCoSuggester(db, ideaId, user.id)) {
+      throw forbidden(`You wrote this idea, so someone else records its ${what === 'ROI' ? 'savings' : 'implementation'}.`);
+    }
+  }
   if (!['Approved', 'Implemented'].includes(row.status)) {
     throw conflict(`${what} can only be recorded once an idea is approved. This one is ${String(row.status).toLowerCase()}.`);
   }
@@ -2534,7 +2573,7 @@ export async function updateRoi(db, user, b) {
   if (roiValue !== null && (!Number.isFinite(roiValue) || Math.abs(roiValue) >= 1e13)) {
     throw badRequest('Enter the ROI as a number, for example 50000.');
   }
-  await assertTrackable(db, ideaId, 'ROI');
+  await assertTrackable(db, ideaId, 'ROI', user);
 
   await db.execute(
     'UPDATE ideas SET roi_value=?, roi_type=?, roi_description=?, updated_at=NOW() WHERE id=?',
@@ -2566,7 +2605,7 @@ export async function updateImplementation(db, user, b) {
     const [[owner] = []] = await db.execute("SELECT id FROM users WHERE id=? AND status='active'", [ownerId]);
     if (!owner) throw badRequest('Choose an active person in this organisation as the implementation owner.');
   }
-  await assertTrackable(db, ideaId, 'Implementation tracking');
+  await assertTrackable(db, ideaId, 'Implementation tracking', user);
 
   await db.execute(
     'UPDATE ideas SET implementation_owner_id=?, implementation_target_date=?, implementation_status=?, updated_at=NOW() WHERE id=?',

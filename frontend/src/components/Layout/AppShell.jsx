@@ -8,6 +8,7 @@ import { useIsMobile } from '../../utils/useIsMobile';
 import { watchTables } from '../../utils/responsiveTables';
 import ContentProtection from '../ContentProtection';
 import BillingBanner from '../BillingBanner';
+import AnnouncementBanner from '../AnnouncementBanner';
 import Breadcrumbs from './Breadcrumbs';
 import { settingsApi } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -79,6 +80,8 @@ export default function AppShell({ children }) {
         <div id="content" ref={contentRef}>
           <div className="content-inner">
           {/* Where the organisation's account stands, if it is worth saying. */}
+          {/* Notices from IFQM to this organisation. */}
+          <AnnouncementBanner />
           <BillingBanner />
           {/* Renders nothing on a top-level screen - see Breadcrumbs. */}
           <Breadcrumbs />
