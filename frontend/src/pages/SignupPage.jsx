@@ -53,7 +53,7 @@ const BLANK = {
   // Not on the form, and kept here deliberately.
   website: '', udyam_number: '', gstin: '', pan: '', cin: '',
   entity_type: '', sector: '', nic_code: '',
-  employee_count: '', annual_turnover_band: '', year_established: '',
+  employee_count: '', expected_users: '', annual_turnover_band: '', year_established: '',
   address_line: '', city: '', state: '', pincode: '', country: 'India',
   accepted_terms: false,
 };
@@ -260,6 +260,7 @@ export default function SignupPage() {
     nic_code:            { optional: true, label: 'NIC activity code', re: /^\d{2,5}$/,
                            hint: 'Two to five digits from your Udyam certificate.' },
     employee_count:      { label: 'number of employees', num: [1, 100000] },
+    expected_users:      { label: 'number of people who will use Kalpion', num: [1, 100000] },
     annual_turnover_band:{ optional: true, label: 'annual turnover' },
     year_established:    { label: 'year established', num: [1850, new Date().getFullYear()] },
 
@@ -275,7 +276,7 @@ export default function SignupPage() {
     ['company_name', 'proposed_slug',
      'contact_name', 'contact_designation', 'contact_email', 'contact_phone'],
     ['gstin', 'pan', 'entity_type',
-     'sector', 'nic_code', 'employee_count', 'annual_turnover_band', 'year_established'],
+     'sector', 'nic_code', 'employee_count', 'expected_users', 'annual_turnover_band', 'year_established'],
     ['address_line', 'city', 'state', 'pincode', 'country'],
   ];
 
@@ -739,6 +740,12 @@ export default function SignupPage() {
                         <p className="hint">Helps us size your workspace and suggest a rollout plan.</p>
                       </div>
                       <div>
+                        <label htmlFor="expected_users">People who will use Kalpion <span className="req">*</span></label>
+                        <input id="expected_users" type="number" min="1" max="100000"
+                          value={form.expected_users} onChange={set('expected_users')} placeholder="e.g. 40" />
+                        <p className="hint">How many people from your organisation will sign in to Kalpion. An estimate is fine.</p>
+                      </div>
+                      <div>
                         <label htmlFor="annual_turnover_band">Annual turnover <span className="opt">optional</span></label>
                         <select id="annual_turnover_band" value={form.annual_turnover_band} onChange={set('annual_turnover_band')}>
                           <option value="">Select...</option>
@@ -795,6 +802,7 @@ export default function SignupPage() {
                       <div>
                         Organisation code: <b>{form.proposed_slug || 'derived from your email'}</b>
                         {form.employee_count ? ` · ${form.employee_count} employees` : ''}
+                        {form.expected_users ? ` · ${form.expected_users} Kalpion users` : ''}
                       </div>
                       {(form.city || form.state) && <div>{[form.city, form.state, form.pincode].filter(Boolean).join(', ')}</div>}
                     </div>

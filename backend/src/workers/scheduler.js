@@ -95,6 +95,13 @@ async function housekeeping() {
   } catch (e) {
     logger.warn('scheduler: subscription sweep failed', e.message);
   }
+  // The last-7-days warning, once per period, for every organisation.
+  try {
+    const r = await subscriptionService.sendRenewalReminders();
+    if (r?.reminded) logger.info(`scheduler: renewal reminder sent to ${r.reminded} organisation(s)`);
+  } catch (e) {
+    logger.warn('scheduler: renewal reminders failed', e.message);
+  }
 
   // Ideas waiting on somebody who no longer exists.
   // Applications the platform admins were never told about.
@@ -157,6 +164,11 @@ export function startScheduler() {
 
   every(EMAIL_EVERY, 'email queue', drainEmailQueues);
   every(HOUSEKEEPING_EVERY, 'housekeeping', housekeeping);
+  // People online, sampled for the platform's activity-by-hour chart.
+  every(5 * MINUTE, 'usage sample', async () => {
+    const { recordSample } = await import('../services/systemStatsService.js');
+    await recordSample();
+  });
   if (BACKUP_EVERY_HOURS > 0) {
     every(BACKUP_EVERY_HOURS * 60 * MINUTE, 'database backup', runBackup);
   }

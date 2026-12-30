@@ -1303,12 +1303,16 @@ test('billing: a trial runs on the Trial plan, and that plan cannot be deleted',
 
   const [orgb] = await sql('ifqm_test_master', "SELECT id FROM ifqm_test_master.tenants WHERE slug='orgb'");
 
-  // A priced plan cannot be handed a trial period.
-  const refused = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, {
+  // A priced plan may now start with a free trial: the trial runs first, and nothing has been
+  // paid for yet, so the paid period does not run past the trial end.
+  const withTrial = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, {
     token: pa, body: { plan_id: paid.id, trial_days: 14 },
   });
-  assert.equal(refused.status, 400);
-  assert.match(refused.data.error, /paid plan/i);
+  assert.equal(withTrial.status, 200);
+  const [tr] = await sql('ifqm_test_master',
+    `SELECT billing_status, trial_ends_at, period_end FROM ifqm_test_master.tenants WHERE id=${orgb.id}`);
+  assert.equal(tr.billing_status, 'trial');
+  assert.equal(String(tr.period_end), String(tr.trial_ends_at), 'no paid period before anything is paid');
 
   // The Trial plan can.
   const allowed = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, {
@@ -1821,7 +1825,7 @@ test('an application needs its business identity, and nothing §13 calls optiona
     contact_email: 'rekha@nandiprecision.com', contact_phone: '+919812345680',
     gstin: '29ABCDE1234F1ZW', pan: 'ABCDE1234F',
     entity_type: 'private_limited', enterprise_category: 'small',
-    sector: 'Manufacturing', employee_count: '85', year_established: '2015',
+    sector: 'Manufacturing', employee_count: '85', expected_users: '40', year_established: '2015',
     accepted_terms: true,
   };
 
@@ -5165,6 +5169,7 @@ test('the sign-up form\'s own payload is enough to submit an application', async
     entity_type: 'private_limited',
     sector: 'Automotive & components',
     employee_count: 105,
+    expected_users: 60,
     year_established: 2011,
     accepted_terms: true,
     // Deliberately absent: enterprise_category. The form has no such field.
@@ -6481,4 +6486,427 @@ test('login activity: "online now" lists people using the app, whenever they sig
   assert.equal(Number(me.tenant_id), Number(tenantAId));
   const staff = await api('GET', '/api/platform/activity?actor_type=platform_admin', { token: PA });
   assert.ok(staff.data.online.people.every((p) => p.actor_type === 'platform_admin'), 'the type filter applies');
+});
+
+// ── Per-organisation pricing, free trials, renewal reminders, usage dashboard ───────────
+test('billing: each organisation can be charged its own amount, on any cycle, with a free trial first', async () => {
+  const [orgb] = await sql('ifqm_test_master', "SELECT id FROM ifqm_test_master.tenants WHERE slug='orgb'");
+  // A quarterly plan, GST included, list price Rs 9,000.
+  let res = await api('POST', '/api/platform/plans', {
+    token: PA,
+    body: { code: 'QTRTEST', name: 'Quarterly Test', tier: 'starter', amount_rupees: '9000',
+      billing_cycle: 'quarterly', gst_percent: 18, gst_mode: 'included', max_users: 50 },
+  });
+  assert.equal(res.status, 200);
+  const planId = res.data.plan_id;
+
+  // Assign it with a 10-day free trial and a negotiated Rs 6,000 per quarter.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, {
+    token: PA, body: { plan_id: planId, trial_days: 10, price_rupees: '6000' },
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  res = await api('GET', `/api/platform/tenants/${orgb.id}/subscription`, { token: PA });
+  assert.equal(res.data.subscription.state, 'trial');
+  assert.equal(res.data.subscription.days_left, 10);
+  assert.equal(res.data.plan.total_rupees, 6000, 'the organisation pays its own price');
+  assert.equal(res.data.plan.custom_price, true);
+  assert.equal(res.data.plan.list_amount_rupees, 9000);
+  assert.equal(res.data.warn_days, 7, 'org admins are warned from 7 days out');
+
+  // The overview shows the same price, and marks it as custom.
+  res = await api('GET', '/api/platform/billing/overview', { token: PA });
+  const row = res.data.organisations.find((o) => o.id === orgb.id);
+  assert.equal(row.plan.total_rupees, 6000);
+  assert.equal(row.plan.custom_price, true);
+  assert.equal(row.plan.billing_cycle, 'quarterly');
+
+  // Paying during the trial buys one quarter starting when the trial ends - not two.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/mark-paid`, { token: PA, body: { periods: 1 } });
+  assert.equal(res.status, 200);
+  res = await api('GET', `/api/platform/tenants/${orgb.id}/subscription`, { token: PA });
+  assert.equal(res.data.subscription.state, 'active');
+  assert.ok(Math.abs(res.data.subscription.days_left - (10 + 91)) <= 1,
+    `trial days plus one quarter, got ${res.data.subscription.days_left}`);
+
+  // Changing only the price leaves the dates alone.
+  const before = res.data.subscription.days_left;
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/price`, { token: PA, body: { price_rupees: '7500' } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  res = await api('GET', `/api/platform/tenants/${orgb.id}/subscription`, { token: PA });
+  assert.equal(res.data.plan.total_rupees, 7500);
+  assert.equal(res.data.subscription.days_left, before);
+
+  // Clearing it goes back to the plan's own price; nonsense is refused.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/price`, { token: PA, body: { price_rupees: '' } });
+  assert.equal(res.status, 200);
+  res = await api('GET', `/api/platform/tenants/${orgb.id}/subscription`, { token: PA });
+  assert.equal(res.data.plan.total_rupees, 9000);
+  assert.equal(res.data.plan.custom_price, false);
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/price`, { token: PA, body: { price_rupees: 'abc' } });
+  assert.equal(res.status, 400);
+
+  // Only IFQM staff may set a price.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/price`, { token: BADMIN, body: { price_rupees: '1' } });
+  assert.ok([401, 403].includes(res.status));
+
+  // Trial days are validated, not silently turned into zero.
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/trial`, { token: PA, body: { trial_days: 'soon' } });
+  assert.equal(res.status, 400);
+
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', plan_id=NULL, price_paise=NULL,
+            trial_ends_at=NULL, period_start=NULL, period_end=NULL, billing_note=NULL WHERE id=${orgb.id}`);
+});
+
+test('billing: a trial with no plan gives no paid period', async () => {
+  const [orgb] = await sql('ifqm_test_master', "SELECT id FROM ifqm_test_master.tenants WHERE slug='orgb'");
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', plan_id=NULL, period_start=NULL, period_end=NULL WHERE id=${orgb.id}`);
+  const res = await api('POST', `/api/platform/tenants/${orgb.id}/trial`, { token: PA, body: { trial_days: 5 } });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const [row] = await sql('ifqm_test_master',
+    `SELECT billing_status, period_end FROM ifqm_test_master.tenants WHERE id=${orgb.id}`);
+  assert.equal(row.billing_status, 'trial');
+  assert.equal(row.period_end, null, 'a trial is not a paid year');
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', trial_days=0, trial_ends_at=NULL WHERE id=${orgb.id}`);
+});
+
+test('billing: org admins are reminded once in the last 7 days, and actually receive it', async () => {
+  const [orgb] = await sql('ifqm_test_master', "SELECT id, db_name FROM ifqm_test_master.tenants WHERE slug='orgb'");
+  const plans = (await api('GET', '/api/platform/plans', { token: PA })).data.plans;
+  const paid = plans.find((p) => p.billing_cycle === 'monthly' && Number(p.amount_paise) > 0);
+  let res = await api('POST', `/api/platform/tenants/${orgb.id}/plan`, { token: PA, body: { plan_id: paid.id, trial_days: 5 } });
+  assert.equal(res.status, 200);
+
+  const count = async () => (await sql(orgb.db_name,
+    `SELECT COUNT(*) AS n FROM \`${orgb.db_name}\`.notifications WHERE title LIKE '%trial%' OR title LIKE '%renew%' OR title LIKE '%ends%'`))[0].n;
+  const n0 = Number(await count());
+
+  res = await api('POST', '/api/platform/billing/renewal-reminders?dry_run=1', { token: PA });
+  assert.equal(res.status, 200);
+  assert.ok(res.data.reminded >= 1, JSON.stringify(res.data));
+  assert.equal(Number(await count()), n0, 'a dry run tells nobody');
+
+  res = await api('POST', '/api/platform/billing/renewal-reminders', { token: PA });
+  assert.ok(res.data.reminded >= 1);
+  const n1 = Number(await count());
+  assert.ok(n1 > n0, 'the organisation admin gets a notice in the app');
+
+  // The same period is never reminded twice.
+  res = await api('POST', '/api/platform/billing/renewal-reminders', { token: PA });
+  assert.equal(Number(await count()), n1);
+
+  // The banner on their dashboard is fed by this.
+  // (org B's admin password is reset by an earlier case, so this reads the same service the
+  // /api/settings/subscription endpoint returns.)
+  const { subscriptionFor } = await import('../src/services/subscriptionService.js');
+  const mine = await subscriptionFor(orgb.id);
+  assert.equal(mine.subscription.days_left, 5);
+  assert.equal(mine.warn_days, 7);
+
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', plan_id=NULL, price_paise=NULL,
+            trial_ends_at=NULL, period_start=NULL, period_end=NULL, billing_note=NULL WHERE id=${orgb.id}`);
+});
+
+test('registration asks how many people will use Kalpion', async () => {
+  const { validateApplication } = await import('../src/services/registrationService.js');
+  const base = {
+    company_name: 'Hosur Gears', proposed_slug: 'hosurgears', contact_name: 'K. Mani',
+    contact_email: 'mani@hosurgears.com', contact_phone: '+919812345681',
+    gstin: '29ABCDE1234F1ZW', pan: 'ABCDE1234F', entity_type: 'private_limited',
+    sector: 'Manufacturing', employee_count: '120', expected_users: '45', year_established: '2010',
+    accepted_terms: true,
+  };
+  assert.equal(validateApplication(base).expected_users, 45);
+  assert.throws(() => validateApplication({ ...base, expected_users: '' }), /use Kalpion/i);
+  assert.throws(() => validateApplication({ ...base, expected_users: '0' }), /use Kalpion/i);
+  assert.throws(() => validateApplication({ ...base, expected_users: '2.5' }), /use Kalpion/i);
+});
+
+test('platform: the system page reports server load, people online, activity and storage', async () => {
+  // Signing in as an org user marks them active today.
+  await api('GET', '/api/auth/me', { token: AUSER });
+  await new Promise((r) => setTimeout(r, 300));
+  const res = await api('GET', '/api/platform/system?tz=Asia/Kolkata', { token: PA });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const d = res.data;
+  assert.ok(d.server.cpu.cores >= 1);
+  assert.ok(d.server.memory.total > 0);
+  assert.ok(d.online.users >= 1, 'the org user who just made a request is online');
+  assert.equal(d.activity.typical_day.length, 24);
+  assert.equal(d.activity.signins_by_hour.length, 24);
+  assert.ok(d.activity.active_users.today >= 1, 'daily active users are recorded');
+  const orga = d.storage.organisations.find((o) => o.slug === 'orga');
+  assert.ok(orga && orga.db_bytes > 0, 'each organisation\'s database size is measured');
+  assert.ok(d.storage.totals.all_bytes >= orga.db_bytes);
+
+  const { recordSample } = await import('../src/services/systemStatsService.js');
+  await recordSample();
+  const [s] = await sql('ifqm_test_master', 'SELECT COUNT(*) AS n FROM ifqm_test_master.platform_activity_samples');
+  assert.ok(Number(s.n) >= 1);
+
+  // Tenant admins cannot see it.
+  const denied = await api('GET', '/api/platform/system', { token: AADMIN });
+  assert.ok([401, 403].includes(denied.status));
+});
+
+// ── Insights: health, revenue, comparison; announcements ────────────────────────────────
+test('insights: every organisation gets a health score with reasons, and the score is sane', async () => {
+  const { scoreHealth } = await import('../src/services/insightsService.js');
+  const busy = scoreHealth({ active_users: 20, active_30: 15, last_seen_days: 0, ideas_30: 10, ideas_prev_30: 8,
+    admin_days: 0, stuck: 0, billing_state: 'active' });
+  assert.ok(busy.score >= 90 && busy.band === 'healthy', JSON.stringify(busy));
+  const quiet = scoreHealth({ active_users: 50, active_30: 2, last_seen_days: 40, ideas_30: 0, ideas_prev_30: 5,
+    admin_days: null, stuck: 12, billing_state: 'expired' });
+  assert.equal(quiet.band, 'at_risk');
+  assert.ok(quiet.reasons.some((r) => /lapsed/i.test(r)));
+  assert.ok(quiet.actions.length > 0, 'a drifting organisation comes with something to do about it');
+
+  const res = await api('GET', '/api/platform/insights/health?fresh=1', { token: PA });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.ok(res.data.organisations.length >= 2);
+  for (const o of res.data.organisations) {
+    assert.ok(o.score >= 0 && o.score <= 100);
+    assert.ok(['healthy', 'watch', 'at_risk'].includes(o.band));
+  }
+  const s = res.data.summary;
+  assert.equal(s.healthy + s.watch + s.at_risk, s.total);
+  assert.ok([401, 403].includes((await api('GET', '/api/platform/insights/health', { token: AADMIN })).status));
+});
+
+test('insights: revenue counts monthly value, what is due, and money received - online or recorded', async () => {
+  const [orgb] = await sql('ifqm_test_master', "SELECT id FROM ifqm_test_master.tenants WHERE slug='orgb'");
+  let res = await api('POST', '/api/platform/plans', {
+    token: PA,
+    body: { code: 'YRTEST', name: 'Yearly Test', tier: 'starter', amount_rupees: '12000',
+      billing_cycle: 'yearly', gst_percent: 18, gst_mode: 'included' },
+  });
+  const planId = res.data.plan_id;
+  await api('POST', `/api/platform/tenants/${orgb.id}/plan`, { token: PA, body: { plan_id: planId, trial_days: 0 } });
+
+  res = await api('GET', '/api/platform/insights/revenue?fresh=1', { token: PA });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const mrrBefore = res.data.mrr;
+  assert.ok(mrrBefore >= 1000, 'a Rs 12,000 yearly plan is worth Rs 1,000 a month');
+
+  // A payment recorded by hand, with a discount, lands in money received.
+  const before = res.data.collected.all_time;
+  res = await api('POST', `/api/platform/tenants/${orgb.id}/mark-paid`, { token: PA, body: { periods: 1, amount_rupees: '10000', note: 'cheque 123' } });
+  assert.equal(res.status, 200);
+  res = await api('GET', '/api/platform/insights/revenue?fresh=1', { token: PA });
+  assert.equal(res.data.collected.all_time, before + 10000);
+  const p = res.data.recent_payments.find((x) => x.tenant_id === orgb.id);
+  assert.equal(p.method, 'recorded');
+  assert.equal(p.amount, 10000);
+  assert.ok(p.gst > 1500 && p.gst < 1560, `18% GST inside Rs 10,000 is about Rs 1,525, got ${p.gst}`);
+
+  // ...and in the organisation's own payment history.
+  const [row] = await sql('ifqm_test_master', `SELECT COUNT(*) AS n FROM ifqm_test_master.payment_attempts WHERE tenant_id=${orgb.id} AND status='paid'`);
+  assert.ok(Number(row.n) >= 1);
+
+  // The accountant's CSV has the payment and a total line, and cannot carry a formula.
+  const today = new Date().toISOString().slice(0, 10);
+  const csv = await fetch(`${getBaseUrl()}/api/platform/insights/payments.csv?from=2020-01-01&to=${today}`, { headers: { Authorization: `Bearer ${PA}` } });
+  assert.equal(csv.status, 200);
+  const text = await csv.text();
+  assert.match(text, /GSTIN/);
+  assert.match(text, /10000\.00/);
+  assert.match(text, /^Total,/m);
+
+  await sql('ifqm_test_master',
+    `UPDATE ifqm_test_master.tenants SET billing_status='exempt', plan_id=NULL, price_paise=NULL,
+            trial_ends_at=NULL, period_start=NULL, period_end=NULL, billing_note=NULL WHERE id=${orgb.id}`);
+});
+
+test('insights: organisations are compared without naming anyone to anyone', async () => {
+  const res = await api('GET', '/api/platform/insights/benchmark?days=90&fresh=1', { token: PA });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  assert.equal(res.data.days, 90);
+  assert.ok(res.data.metrics.length >= 5);
+  const orga = res.data.organisations.find((o) => o.slug === 'orga');
+  assert.ok(orga, 'every active organisation is in the comparison');
+  assert.ok(orga.people >= 1);
+  for (const k of ['participation', 'active_pct', 'approval_rate']) {
+    if (orga[k] != null) assert.ok(orga[k] >= 0 && orga[k] <= 100, `${k} is a percentage`);
+  }
+  assert.ok([401, 403].includes((await api('GET', '/api/platform/insights/benchmark', { token: AADMIN })).status));
+});
+
+test('announcements reach the right organisations and roles, only while live, as plain text', async () => {
+  const [orga] = await sql('ifqm_test_master', "SELECT id FROM ifqm_test_master.tenants WHERE slug='orga'");
+  const [orgb] = await sql('ifqm_test_master', "SELECT id, db_name FROM ifqm_test_master.tenants WHERE slug='orgb'");
+
+  // Validation.
+  let res = await api('POST', '/api/platform/announcements', { token: PA, body: { title: 'x' } });
+  assert.equal(res.status, 400);
+  res = await api('POST', '/api/platform/announcements', { token: PA, body: { title: 'Bad link', link_url: 'javascript:alert(1)' } });
+  assert.equal(res.status, 400, 'only https:// or in-app links');
+  res = await api('POST', '/api/platform/announcements', { token: PA, body: { title: 'Nobody', audience: 'selected', tenant_ids: [] } });
+  assert.equal(res.status, 400);
+
+  // To everyone in org A only.
+  res = await api('POST', '/api/platform/announcements', {
+    token: PA, body: { title: 'Maintenance tonight', body: 'Kalpion is down 10-11 PM.', level: 'warning', audience: 'selected', tenant_ids: [orga.id] },
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const forA = res.data.id;
+  // To admins of every organisation, also in their bell.
+  res = await api('POST', '/api/platform/announcements', {
+    token: PA, body: { title: 'New plans available', roles: 'admins', notify_admins: true },
+  });
+  const forAdmins = res.data.id;
+  assert.ok(res.data.notified >= 1, 'admins get it in the bell too');
+  // Scheduled for tomorrow - not yet visible.
+  const tomorrow = new Date(Date.now() + 86400000 + 5.5 * 3600000).toISOString().slice(0, 16);
+  res = await api('POST', '/api/platform/announcements', { token: PA, body: { title: 'Not yet', starts_at: tomorrow } });
+  const later = res.data.id;
+
+  const seen = async (token) => (await api('GET', '/api/settings/announcements', { token })).data.announcements.map((a) => a.id);
+  const aUser = await seen(AUSER);
+  assert.ok(aUser.includes(forA));
+  assert.ok(!aUser.includes(forAdmins), 'an employee does not see an admins-only notice');
+  assert.ok(!aUser.includes(later), 'a scheduled notice waits for its start');
+  const aAdmin = await seen(AADMIN);
+  assert.ok(aAdmin.includes(forA) && aAdmin.includes(forAdmins));
+
+  // Org B never sees org A's notice.
+  const { activeFor } = await import('../src/services/announcementService.js');
+  const bAdmin = (await activeFor({ tenantId: orgb.id, role: 'admin' })).map((a) => a.id);
+  assert.ok(!bAdmin.includes(forA));
+  assert.ok(bAdmin.includes(forAdmins));
+
+  // Taken down, it disappears; it can be shown again.
+  await api('PUT', `/api/platform/announcements/${forA}`, { token: PA, body: { status: 'archived' } });
+  assert.ok(!(await seen(AUSER)).includes(forA));
+  // Taking it down must not shift its dates.
+  const list = (await api('GET', '/api/platform/announcements', { token: PA })).data.announcements;
+  const l = list.find((a) => a.id === later);
+  await api('PUT', `/api/platform/announcements/${later}`, { token: PA, body: { status: 'archived' } });
+  const l2 = (await api('GET', '/api/platform/announcements', { token: PA })).data.announcements.find((a) => a.id === later);
+  assert.equal(l2.starts_at, l.starts_at);
+
+  // Organisations cannot publish.
+  assert.ok([401, 403].includes((await api('POST', '/api/platform/announcements', { token: AADMIN, body: { title: 'Hello all' } })).status));
+
+  for (const id of [forA, forAdmins, later]) await api('DELETE', `/api/platform/announcements/${id}`, { token: PA });
+});
+
+test('workflow hardening: a rejection needs a reason, authors cannot set their savings, reopen stays in the author\'s line', async () => {
+  await api('POST', '/api/settings', { token: AADMIN, body: { approval_stages: 'originator,immediate_manager,plant_head' } });
+  const mgrTok = (await login('sb.mgr@orga.test', 'SendBack1234', 'orga')).token;
+  const empTok = (await login('sb.emp@orga.test', 'SendBack1234', 'orga')).token;
+  // A second manager in another part of the organisation - same role, different line.
+  const made = await api('POST', '/api/users', {
+    token: AADMIN,
+    body: { name: 'WH other manager', email: 'wh.other@orga.test', password: 'SendBack1234', role: 'manager',
+      employee_id: 'WHOTHER1', phone: '+919812346191', department: 'Stores' },
+  });
+  assert.equal(made.data.success, true, JSON.stringify(made.data));
+  const otherTok = (await login('wh.other@orga.test', 'SendBack1234', 'orga')).token;
+
+  const sub = await api('POST', '/api/ideas/submit', {
+    token: empTok,
+    body: { title: 'Kanban cards for the paint line', present_situation: 'Paint runs out mid-shift twice a week.', proposed_solution: 'Two-bin kanban with cards.' },
+  });
+  const ideaId = sub.data.idea_id;
+
+  // 1. No reason, no rejection - single and bulk.
+  let res = await api('POST', '/api/ideas/review-action', { token: mgrTok, body: { idea_id: ideaId, decision: 'Rejected', comment: '  ' } });
+  assert.equal(res.status, 400);
+  res = await api('POST', '/api/ideas/bulk-review', { token: mgrTok, body: { idea_ids: [ideaId], decision: 'Rejected', comment: '' } });
+  assert.equal(res.status, 400);
+  let [row] = await sql('ifqm_test_a', `SELECT status FROM ifqm_test_a.ideas WHERE id = ${ideaId}`);
+  assert.notEqual(row.status, 'Rejected');
+  res = await api('POST', '/api/ideas/review-action', { token: mgrTok, body: { idea_id: ideaId, decision: 'Rejected', comment: 'Line is being re-laid next month.' } });
+  assert.equal(res.data.success, true, JSON.stringify(res.data));
+
+  // 2. Same role, other line: may not reopen, and is not offered it.
+  const d = await api('GET', `/api/ideas/${ideaId}`, { token: otherTok });
+  assert.notEqual(d.data.idea?.can_reopen, true);
+  res = await api('POST', '/api/ideas/reopen', { token: otherTok, body: { idea_id: ideaId } });
+  assert.equal(res.status, 403);
+  // The author's plant head (above them in the line) may.
+  // (An earlier test stepped every plant head aside; put this one back.)
+  await sql('ifqm_test_a', "UPDATE ifqm_test_a.users SET role = 'executive' WHERE role = 'plant_head'");
+  await sql('ifqm_test_a', "UPDATE ifqm_test_a.users SET role = 'plant_head' WHERE email = 'sb.head@orga.test'");
+  const headTok = (await login('sb.head@orga.test', 'SendBack1234', 'orga')).token;
+  res = await api('POST', '/api/ideas/reopen', { token: headTok, body: { idea_id: ideaId, comment: 'Worth doing now.' } });
+  assert.equal(res.data.success, true, JSON.stringify(res.data));
+
+  // 3. The author of an approved idea cannot record its savings or implementation.
+  const own = await api('POST', '/api/ideas/submit', {
+    token: mgrTok,
+    body: { title: 'Manager own idea for savings check', present_situation: 'Forklift idles at the dock for long spells.', proposed_solution: 'Schedule dock slots.' },
+  });
+  await sql('ifqm_test_a', `UPDATE ifqm_test_a.ideas SET status = 'Approved', current_stage = NULL, current_reviewer_id = NULL WHERE id = ${own.data.idea_id}`);
+  res = await api('POST', '/api/ideas/roi', { token: mgrTok, body: { idea_id: own.data.idea_id, roi_value: 999999 } });
+  assert.equal(res.status, 403);
+  res = await api('POST', '/api/ideas/implementation', { token: mgrTok, body: { idea_id: own.data.idea_id, implementation_status: 'completed' } });
+  assert.equal(res.status, 403);
+  res = await api('POST', '/api/ideas/roi', { token: otherTok, body: { idea_id: own.data.idea_id, roi_value: 40000, roi_type: 'cost_saving' } });
+  assert.equal(res.data.success, true, JSON.stringify(res.data));
+  const det = await api('GET', `/api/ideas/${own.data.idea_id}`, { token: AADMIN });
+  assert.ok('implementation_owner_name' in det.data.idea, 'the detail names the implementation owner');
+
+  await api('POST', '/api/settings', { token: AADMIN, body: { approval_stages: 'originator,immediate_manager,department_manager,plant_head' } });
+});
+
+test('a stage the author\'s own line passes over is skipped, not opened to every holder in the organisation', async () => {
+  await api('POST', '/api/settings', { token: AADMIN, body: { approval_stages: 'originator,immediate_manager,department_manager,plant_head' } });
+  const mk = async (email, role, phone, extra = {}) => {
+    const r = await api('POST', '/api/users', {
+      token: AADMIN,
+      body: { name: `RT ${role}`, email, password: 'RouteTest1234', role, employee_id: 'SKIP' + phone.slice(-3), phone, department: 'Press', ...extra },
+    });
+    assert.equal(r.data.success, true, JSON.stringify(r.data));
+    return r.data.user_id;
+  };
+  const dmId = await mk('skip.dm@orga.test', 'department_manager', '+919812346201');
+  await mk('skip.emp@orga.test', 'employee', '+919812346202', { manager_id: dmId });
+  const empTok = (await login('skip.emp@orga.test', 'RouteTest1234', 'orga')).token;
+  // The organisation has several managers, none of them in this employee's line.
+  const [{ c }] = await sql('ifqm_test_a', "SELECT COUNT(*) AS c FROM ifqm_test_a.users WHERE role = 'manager' AND status = 'active'");
+  assert.ok(Number(c) > 1, 'needs more than one manager elsewhere for the old fallback to show');
+
+  const sub = await api('POST', '/api/ideas/submit', {
+    token: empTok,
+    body: { title: 'Direct report routing check', present_situation: 'Press dies are changed without a checklist.', proposed_solution: 'A laminated changeover checklist at each press.' },
+  });
+  assert.equal(sub.data.success, true, JSON.stringify(sub.data));
+  const [row] = await sql('ifqm_test_a', `SELECT current_stage, current_reviewer_id FROM ifqm_test_a.ideas WHERE id = ${sub.data.idea_id}`);
+  assert.equal(row.current_stage, 'department_manager', 'the manager level is not in this line, so it is stepped over');
+  assert.equal(Number(row.current_reviewer_id), Number(dmId));
+
+  const [other] = await sql('ifqm_test_a', "SELECT email FROM ifqm_test_a.users WHERE role = 'manager' AND status = 'active' AND email LIKE 'sb.%' LIMIT 1");
+  if (other) {
+    const t = (await login(other.email, 'SendBack1234', 'orga')).token;
+    const r = await api('POST', '/api/ideas/review-action', { token: t, body: { idea_id: sub.data.idea_id, decision: 'Approved', comment: 'not mine' } });
+    assert.equal(r.status, 403, 'a manager from elsewhere cannot decide it');
+  }
+});
+
+test('rule-based idea score: junk scores low, a concrete quantified fix scores high, reasons say how to improve', async () => {
+  const { scoreIdeaWithBreakdown, buildReason } = await import('../src/services/ideaScoring.js');
+  const junk = scoreIdeaWithBreakdown({ title: 'asdf', present_situation: 'asdfgh jkl qwerty asdf asdf asdf', proposed_solution: 'sdfsdf dfgdfg', impact_level: 'High', impact_areas: 'Cost,Quality,Safety' });
+  assert.ok(junk.score <= 10, `gibberish ${junk.score}`);
+  const buzz = scoreIdeaWithBreakdown({ title: 'Improve', present_situation: 'The process needs improvement and should be improved to increase productivity.', proposed_solution: 'Optimize the process and enhance efficiency to make it better.', impact_level: 'High', impact_areas: 'Productivity,Cost' });
+  assert.ok(buzz.score <= 35, `buzzwords ${buzz.score}`);
+  const sit = 'Oil leaks from hydraulic press 3 and makes the floor slippery for operators.';
+  const copy = scoreIdeaWithBreakdown({ title: 'Leak', present_situation: sit, proposed_solution: sit, impact_level: 'Medium', impact_areas: 'Safety' });
+  assert.ok(copy.score <= 30, `copied ${copy.score}`);
+  const hire = scoreIdeaWithBreakdown({ title: 'Staff', present_situation: 'The packing section is always behind schedule and orders get delayed.', proposed_solution: 'Hire more people for packing and give more budget.', impact_level: 'High', impact_areas: 'Delivery' });
+  const strong = scoreIdeaWithBreakdown({
+    title: 'Poka-yoke fixture', impact_level: 'High', impact_areas: 'Quality,Cost', investment_required: 'Rs 2,000', feasibility: 'High',
+    present_situation: 'On the welding line about 12 brackets per shift are welded upside down because left and right brackets look the same. Each reject costs Rs 450.',
+    proposed_solution: 'Add a locating pin to the welding fixture so a bracket only fits the right way round. Pilot it on fixture 2 for two weeks, then fit the others. Maintenance can make the pins in-house.',
+    tangible_benefit: 'Rejects from 12 to 0 per shift, about Rs 3 lakh a year',
+  });
+  assert.ok(strong.score >= 75 && strong.score <= 92, `strong ${strong.score}`);
+  assert.ok(hire.score < strong.score - 30, `"hire more" ${hire.score} vs strong ${strong.score}`);
+  // A big "High" claim with nothing behind it does not buy impact.
+  const claim = scoreIdeaWithBreakdown({ title: 'AI', present_situation: 'Manual work is slow in our department.', proposed_solution: 'Fully automate everything with AI and IoT sensors and a real-time cloud dashboard to eliminate all errors.', impact_level: 'High', impact_areas: 'Cost,Quality,Productivity,Delivery,Safety' });
+  assert.ok(claim.breakdown.impact <= 10 && claim.score < 50, `unbacked claim ${claim.score}`);
+  assert.match(buildReason(hire), /raise the score/i);
 });

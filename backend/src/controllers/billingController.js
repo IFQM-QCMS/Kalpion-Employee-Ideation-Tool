@@ -39,7 +39,21 @@ export const assignPlan = asyncHandler(async (req, res) =>
     planId: req.body?.plan_id,
     trialDays: req.body?.trial_days,
     note: req.body?.note,
+    // Rupees per cycle for THIS organisation; '' means "the plan's price", absent keeps it.
+    price: req.body?.price_rupees,
   }, req.user))
+);
+
+export const setPrice = asyncHandler(async (req, res) =>
+  respond(res, await subscriptionService.setPrice(
+    req.params.id, req.body?.price_rupees, req.user, req.body?.note || ''
+  ))
+);
+
+export const renewalReminders = asyncHandler(async (req, res) =>
+  respond(res, await subscriptionService.sendRenewalReminders({
+    dryRun: String(req.query.dry_run ?? '') === '1',
+  }))
 );
 
 export const setTrial = asyncHandler(async (req, res) =>
@@ -52,6 +66,8 @@ export const markPaid = asyncHandler(async (req, res) =>
   respond(res, await subscriptionService.markPaid(req.params.id, {
     periods: req.body?.periods,
     note: req.body?.note || '',
+    // What was actually received; blank means the organisation's price x periods.
+    amountRupees: req.body?.amount_rupees,
   }, req.user))
 );
 

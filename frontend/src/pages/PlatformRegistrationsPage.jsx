@@ -217,13 +217,14 @@ export default function PlatformRegistrationsPage() {
     setApproving(reg);
   }
 
-  async function submitApproval({ slug, planId, trialDays, note }) {
+  async function submitApproval({ slug, planId, trialDays, price, note }) {
     setBusy(true);
     try {
       const res = await platformApi.approveRegistration(approving.id, {
         slug: String(slug).trim().toLowerCase(),
         plan_id: planId || null,
         trial_days: trialDays,
+        price_rupees: price,
         billing_note: note || '',
       });
       if (res.data.success) {
@@ -402,6 +403,7 @@ export default function PlatformRegistrationsPage() {
                   <Field label={t('pa.reg_f_sector')} value={r.sector} />
                   <Field label={t('pa.reg_f_nic')} value={r.nic_code} mono info="nic_code" />
                   <Field label={t('pa.reg_f_employees')} value={r.employee_count} />
+                  <Field label="People who will use Kalpion" value={r.expected_users} />
                   <Field label={t('pa.reg_f_turnover')}
                     value={TURNOVER_LABEL[r.annual_turnover_band] || r.annual_turnover_band} />
                 </Group>
@@ -448,6 +450,7 @@ function ApprovalDialog({ reg, busy, onClose, onSubmit }) {
   const [slug, setSlug] = useState(reg.proposed_slug || '');
   const [planId, setPlanId] = useState('');
   const [trialDays, setTrialDays] = useState('');
+  const [price, setPrice] = useState('');
   const [note, setNote] = useState('');
   const [plans, setPlans] = useState([]);
   const [defaultDays, setDefaultDays] = useState(14);
@@ -477,8 +480,12 @@ function ApprovalDialog({ reg, busy, onClose, onSubmit }) {
     }
     const n = parseInt(trialDays, 10);
     if (!Number.isFinite(n) || n < 0 || n > 365) return setError('Trial days must be between 0 and 365.');
+    const pr = price.trim() === '' ? '' : Number(price.replace(/[^0-9.]/g, ''));
+    if (pr !== '' && (!Number.isFinite(pr) || pr < 0)) return setError('Enter the amount to charge in rupees, or leave it blank for the plan price.');
     setError('');
-    onSubmit({ slug, planId, trialDays: n, note });
+    const c = plans.find((p) => String(p.id) === String(planId));
+    // The plan's own price needs no special price stored.
+    onSubmit({ slug, planId, trialDays: n, price: pr === '' || (c && pr === Number(c.amount_rupees)) ? '' : String(pr), note });
   }
 
   const chosen = plans.find((p) => String(p.id) === String(planId));
@@ -503,7 +510,11 @@ function ApprovalDialog({ reg, busy, onClose, onSubmit }) {
 
           <div className="form-group">
             <label>Plan</label>
-            <select className="form-control" value={planId} onChange={(e) => setPlanId(e.target.value)}>
+            <select className="form-control" value={planId} onChange={(e) => {
+              setPlanId(e.target.value);
+              const p = plans.find((x) => String(x.id) === e.target.value);
+              setPrice(p && !p.is_lifetime ? String(p.amount_rupees ?? '') : '');
+            }}>
               <option value="">Decide later</option>
               {plans.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -515,14 +526,30 @@ function ApprovalDialog({ reg, busy, onClose, onSubmit }) {
             {chosen?.description && (
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>{chosen.description}</div>
             )}
+            {reg.expected_users ? (
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                They expect {reg.expected_users} people to use Kalpion{chosen?.max_users ? ` (this plan allows ${chosen.max_users})` : ''}.
+              </div>
+            ) : null}
           </div>
+
+          {chosen && !chosen.is_lifetime && (
+            <div className="form-group" style={{ maxWidth: 280 }}>
+              <label>Amount to charge (₹, {chosen.cycle_label.toLowerCase()})</label>
+              <input className="form-control" value={price} inputMode="decimal"
+                placeholder={String(chosen.amount_rupees ?? '')} onChange={(e) => setPrice(e.target.value)} />
+              <div style={{ fontSize: 11, color: 'var(--subtle)', marginTop: 4 }}>
+                Plan price is ₹{Number(chosen.amount_rupees).toLocaleString('en-IN')}. Change it to charge this organisation a different amount.
+              </div>
+            </div>
+          )}
 
           <div className="form-group" style={{ maxWidth: 220 }}>
             <label>Free trial (days)<InfoDot term="trial_days" /></label>
             <input className="form-control" value={trialDays} inputMode="numeric"
               onChange={(e) => setTrialDays(e.target.value)} />
             <div style={{ fontSize: 11, color: 'var(--subtle)', marginTop: 4 }}>
-              Platform default is {defaultDays}. Enter 0 to start billing immediately.
+              Platform default is {defaultDays}. Billing on the chosen plan starts when the trial ends. Enter 0 to start billing immediately.
             </div>
           </div>
 

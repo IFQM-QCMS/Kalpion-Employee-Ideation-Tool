@@ -14,6 +14,7 @@ import ReviewerDecisionModal from './ReviewerDecisionModal';
 import InfoDot from './InfoDot';
 import ScreenGuard from './ScreenGuard';
 import QcBadge from './QcBadge';
+import ImplementationPanel from './ImplementationPanel';
 
 const TAB_KEYS = ['modal.overview', 'modal.impact', 'modal.assessment',
   'modal.timeline', 'modal.attachments'];
@@ -375,6 +376,7 @@ export default function IdeaDetailModal({ ideaId, onClose }) {
 
                 {/* Tab 1: Impact and benefits - the figures that decide whether an idea is worth doing, kept apart from the narrative so a reviewer can compare them without scrolling past it. */}
                 <div className={`tab-content${activeTab===1?' active':''}`} style={{ display:activeTab===1?'block':'none' }}>
+                  <ImplementationPanel idea={idea} isSelf={isSelf} onChanged={load} />
                   <div className="form-row" style={{ marginBottom:10 }}>
                     <div><strong>{t('detail.impact_areas')}:</strong> {translateAreas(idea.impact_areas, t)||'-'}</div>
                     <div><strong>{t('detail.impact_level')}<InfoDot term="impact_level" />:</strong> <span className={`badge ${impactBadge(idea.impact_level)}`}>{translateImpact(idea.impact_level,t)||'-'}</span></div>

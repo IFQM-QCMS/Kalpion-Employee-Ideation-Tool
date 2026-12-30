@@ -427,8 +427,9 @@ h1,h2,h3,h4{color:var(--heading);font-weight:650;letter-spacing:-.02em;line-heig
 }
 .notif-bell:hover{background:var(--surface-2);border-color:var(--border-strong);color:var(--text)}
 .notif-badge{
-  position:absolute;top:-6px;right:-6px;
-  min-width:18px;height:18px;padding:0 5px;
+  position:absolute;top:-3px;right:-4px;pointer-events:none;
+  min-width:18px;height:18px;padding:0 5px;line-height:1;
+  font-variant-numeric:tabular-nums;box-sizing:border-box;
   background:var(--danger);color:#fff;
   border-radius:var(--r-full);
   font-size:10px;font-weight:700;
@@ -571,7 +572,8 @@ h1,h2,h3,h4{color:var(--heading);font-weight:650;letter-spacing:-.02em;line-heig
   animation:pop-in var(--t) var(--ease);
 }
 #notif-list{overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto}
-.notif-item{width:100%;text-align:left;background:none;font:inherit}
+/* Each item is a <button>; without this the browser's own button border boxed every one. */
+.notif-item{display:block;width:100%;text-align:left;background:none;font:inherit;border:0;border-radius:0;margin:0}
 .notif-item:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
 /* A notification that goes nowhere should not pretend to be a button. */
 .notif-item.static{cursor:default}
@@ -593,7 +595,8 @@ h1,h2,h3,h4{color:var(--heading);font-weight:650;letter-spacing:-.02em;line-heig
 }
 .notif-item:last-child{border-bottom:none}
 .notif-item:hover{background:var(--surface-2)}
-.notif-item.unread{background:var(--primary-light);box-shadow:inset 2px 0 0 var(--primary)}
+.notif-item.unread{background:var(--primary-light);box-shadow:inset 3px 0 0 var(--primary)}
+.notif-item.unread .notif-item-title::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--primary);margin-right:7px;vertical-align:middle;position:relative;top:-1px}
 .notif-item-title{font-size:13px;font-weight:550;line-height:1.4}
 .notif-item-meta{font-size:11.5px;color:var(--subtle);margin-top:3px}
 

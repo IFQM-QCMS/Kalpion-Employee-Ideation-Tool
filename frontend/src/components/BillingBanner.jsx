@@ -7,14 +7,21 @@ import { fmtDate } from '../utils/helpers';
 
 // What the customer sees about their own account.
 
-const WARN_FROM_DAYS = 7;
+// The server says how early to warn (platform setting, 7 days by default).
+const DEFAULT_WARN_DAYS = 7;
 
 export default function BillingBanner() {
   const { user } = useAuth();
   const { t } = useLang();
   const [sub, setSub] = useState(null);
   const [plan, setPlan] = useState(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [warnDays, setWarnDays] = useState(DEFAULT_WARN_DAYS);
+  // Dismissing hides it for the rest of the day only; tomorrow's count is new information.
+  const dismissKey = `kal_bill_dismiss_${user?.id || ''}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const [dismissed, setDismissed] = useState(() => {
+    try { return sessionStorage.getItem(dismissKey) === today; } catch { return false; }
+  });
 
   useEffect(() => {
     if (!user || user.role === 'platform_admin') return undefined;
@@ -24,6 +31,8 @@ export default function BillingBanner() {
         if (cancelled || !res.data?.success) return;
         setSub(res.data.subscription || null);
         setPlan(res.data.plan || null);
+        const w = parseInt(res.data.warn_days, 10);
+        if (Number.isFinite(w) && w > 0) setWarnDays(w);
       })
       .catch(() => { /* a billing read must never break the shell */ });
     return () => { cancelled = true; };
@@ -70,27 +79,40 @@ export default function BillingBanner() {
     );
   }
 
-  // Ending soon
-  if (dismissed || days == null || days > WARN_FROM_DAYS) return null;
+  // Ending soon - shown to the organisation's administrators, who are the ones who can renew.
+  if (!isAdmin || dismissed || days == null || days > warnDays) return null;
 
   const trial = sub.billing_status === 'trial';
+  const overdue = days < 0;
+  const when = overdue
+    ? `ended ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} ago`
+    : days === 0 ? 'ends today' : `ends in ${days} day${days === 1 ? '' : 's'}`;
+  const amount = plan && !plan.is_lifetime && Number(plan.total_rupees) > 0
+    ? `₹${Number(plan.total_rupees).toLocaleString('en-IN')} ${String(plan.cycle_label || '').toLowerCase()}` : '';
+  function dismiss() {
+    setDismissed(true);
+    try { sessionStorage.setItem(dismissKey, today); } catch { /* private mode */ }
+  }
   return (
     <div style={{
-      background: 'var(--warning-light)', border: '1px solid var(--warning)',
+      background: overdue ? 'var(--danger-light)' : 'var(--warning-light)',
+      border: `1px solid ${overdue ? 'var(--danger)' : 'var(--warning)'}`,
       borderRadius: 10, padding: '10px 14px', marginBottom: 14,
       display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap',
-    }}>
+    }} role="status" data-testid="billing-ending-banner">
       <div style={{ fontSize: 13, color: 'var(--text)', flex: 1, minWidth: 240 }}>
         <strong>
-          {trial ? 'Your free trial' : 'Your subscription'} ends in {days} day{days === 1 ? '' : 's'}
+          {trial ? 'Your free trial' : 'Your current payment period'} {when}
         </strong>
-        {sub.ends_at && <> - on {fmtDate(sub.ends_at)}.</>}
-        {isAdmin
-          ? ' Renew on the billing page to keep access running.'
-          : ' Your organisation administrator has been notified.'}
+        {sub.ends_at && !overdue && <> (on {fmtDate(sub.ends_at)})</>}.
+        {overdue
+          ? ' Pay now to keep your organisation\'s access - it will be paused soon.'
+          : trial
+            ? ` Choose or pay for your plan${amount ? ` (${amount})` : ''} to keep using Kalpion without a break.`
+            : ` Renew${amount ? ` (${amount})` : ''} to keep access running.`}
       </div>
-      {isAdmin && <Link className="btn btn-sm btn-primary" to="/billing">Billing</Link>}
-      <button className="btn btn-sm btn-outline" onClick={() => setDismissed(true)}>{t('btn.dismiss')}</button>
+      <Link className="btn btn-sm btn-primary" to="/billing">{overdue ? 'Pay now' : 'Billing'}</Link>
+      <button className="btn btn-sm btn-outline" onClick={dismiss}>{t('btn.dismiss')}</button>
     </div>
   );
 }

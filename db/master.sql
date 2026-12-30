@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS tenants (
   -- billing_status is held apart from `status` above on purpose: `status` is what a PERSON
   -- did to this organisation, billing_status is where the money stands.
   plan_id        INT NULL DEFAULT NULL,
+  -- What this organisation is charged per cycle, set by hand (migration 049). NULL = plan price.
+  price_paise    INT NULL DEFAULT NULL,
+  -- People the applicant said would use Kalpion (migration 049).
+  expected_users INT NULL DEFAULT NULL,
   billing_status ENUM('trial','active','past_due','expired','exempt') NOT NULL DEFAULT 'trial',
   trial_days     INT NOT NULL DEFAULT 14,
   trial_ends_at  DATETIME NULL DEFAULT NULL,
@@ -212,6 +216,7 @@ CREATE TABLE IF NOT EXISTS tenant_registrations (
   sector                VARCHAR(100) NULL,
   nic_code              VARCHAR(10)  NULL,
   employee_count        INT          NULL,
+  expected_users        INT          NULL,
   annual_turnover_band  VARCHAR(40)  NULL,
   year_established      SMALLINT     NULL,
   address_line          VARCHAR(255) NULL,
@@ -385,7 +390,8 @@ CREATE TABLE IF NOT EXISTS tenant_billing_events (
   id             INT AUTO_INCREMENT PRIMARY KEY,
   tenant_id      INT          NOT NULL,
   event          ENUM('plan_assigned','plan_changed','trial_extended','trial_shortened',
-                      'period_renewed','marked_paid','lapsed','put_on_hold','reinstated','note')
+                      'period_renewed','marked_paid','lapsed','put_on_hold','reinstated','note',
+                      'price_changed','renewal_reminder')
                  NOT NULL,
   from_plan_id   INT          NULL,
   to_plan_id     INT          NULL,
@@ -400,7 +406,7 @@ CREATE TABLE IF NOT EXISTS tenant_billing_events (
 
 INSERT IGNORE INTO platform_settings (key_name, value) VALUES
   ('default_trial_days',    '14'),
-  ('billing_warn_days',     '5'),
+  ('billing_warn_days',     '7'),
   -- Off in a fresh install: nobody should be locked out of a system whose prices have not
   -- been set yet.
   ('billing_enforce',       '0'),
@@ -521,4 +527,49 @@ CREATE TABLE IF NOT EXISTS payment_attempts (
   UNIQUE KEY uq_order (order_ref),
   INDEX idx_pay_tenant (tenant_id, created_at),
   INDEX idx_pay_status (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Usage analytics (migration 049). People online, sampled every five minutes.
+CREATE TABLE IF NOT EXISTS platform_activity_samples (
+  sampled_at    DATETIME NOT NULL,
+  online_users  INT      NOT NULL DEFAULT 0,
+  online_orgs   INT      NOT NULL DEFAULT 0,
+  load_1m       DECIMAL(6,2) NULL,
+  mem_used_pct  DECIMAL(5,1) NULL,
+  PRIMARY KEY (sampled_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One row per person per day they used Kalpion (daily / weekly / monthly active users).
+CREATE TABLE IF NOT EXISTS platform_daily_active (
+  day         DATE        NOT NULL,
+  actor_type  VARCHAR(16) NOT NULL,
+  tenant_id   INT         NOT NULL DEFAULT 0,
+  actor_id    VARCHAR(40) NOT NULL,
+  PRIMARY KEY (day, actor_type, tenant_id, actor_id),
+  KEY idx_pda_tenant (tenant_id, day)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Announcements from IFQM to organisations (migration 050).
+CREATE TABLE IF NOT EXISTS platform_announcements (
+  id           INT AUTO_INCREMENT PRIMARY KEY,
+  title        VARCHAR(160)  NOT NULL,
+  body         TEXT          NULL,
+  level        ENUM('info','success','warning','critical') NOT NULL DEFAULT 'info',
+  -- Every organisation, or only those listed in tenant_ids (comma-separated ids).
+  audience     ENUM('all','selected') NOT NULL DEFAULT 'all',
+  tenant_ids   TEXT          NULL,
+  -- Who inside each organisation sees it.
+  roles        ENUM('everyone','admins') NOT NULL DEFAULT 'everyone',
+  link_url     VARCHAR(500)  NULL,
+  link_label   VARCHAR(60)   NULL,
+  starts_at    DATETIME      NULL,
+  ends_at      DATETIME      NULL,
+  dismissible  TINYINT(1)    NOT NULL DEFAULT 1,
+  status       ENUM('active','archived') NOT NULL DEFAULT 'active',
+  notified_at  DATETIME      NULL,
+  created_by   INT           NULL,
+  created_by_name VARCHAR(120) NULL,
+  created_at   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at   DATETIME      NULL ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_ann_live (status, starts_at, ends_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

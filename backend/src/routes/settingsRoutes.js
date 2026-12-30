@@ -2,12 +2,16 @@
 import { Router } from 'express';
 import * as settings from '../controllers/settingsController.js';
 import * as billing from '../controllers/billingController.js';
+import * as insights from '../controllers/insightsController.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 
 const router = Router();
 
 // Where this organisation's own account stands: the plan, the dates and how long is left.
 router.get('/subscription', requireAuth, billing.mySubscription);
+
+// Notices from IFQM shown as a banner to this organisation.
+router.get('/announcements', requireAuth, insights.myAnnouncements);
 
 // The organisation's own billing page: plan, dates, payment history, and - when IFQM has a
 // gateway configured - the means to pay.

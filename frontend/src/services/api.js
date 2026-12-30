@@ -287,6 +287,8 @@ export const settingsApi = {
   payVerify: (data) => api.post('/settings/billing/verify', data),
   // Where this organisation's own account stands: plan, dates, days left.
   subscription: () => api.get('/settings/subscription'),
+  // Notices from IFQM, shown as a banner.
+  announcements: () => api.get('/settings/announcements'),
   get: () => api.get('/settings'),
   update: (data) => api.post('/settings', data),
   testEmail: () => api.get('/settings/test-email'),
@@ -512,11 +514,13 @@ export const platformApi = {
   subscription: (tenantId) => api.get(`/platform/tenants/${tenantId}/subscription`),
   assignPlan: (tenantId, data) => api.post(`/platform/tenants/${tenantId}/plan`, data),
   setTrial: (tenantId, data) => api.post(`/platform/tenants/${tenantId}/trial`, data),
+  setPrice: (tenantId, data) => api.post(`/platform/tenants/${tenantId}/price`, data),
   markPaid: (tenantId, data) => api.post(`/platform/tenants/${tenantId}/mark-paid`, data),
   // dry_run reports who would be held without changing anything.
   sweepBilling: (dryRun = false) =>
     api.post('/platform/billing/sweep', null, { params: dryRun ? { dry_run: 1 } : {} }),
   sendMonthlyInvoices: () => api.post('/platform/billing/send-invoices'),
+  sendRenewalReminders: (dryRun = false) => api.post(`/platform/billing/renewal-reminders${dryRun ? '?dry_run=1' : ''}`),
 
   admins: () => api.get('/platform/admins'),
   createAdmin: (data) => api.post('/platform/admins', data),
@@ -529,6 +533,15 @@ export const platformApi = {
   updateAdminPhone: (id, data) => api.put(`/platform/admins/${id}/phone`, data),
 
   health: () => api.get('/platform/health'),
+  system: (tz) => api.get('/platform/system', { params: { tz } }),
+  insightsHealth: (fresh) => api.get('/platform/insights/health', { params: fresh ? { fresh: 1 } : {} }),
+  insightsRevenue: (fresh) => api.get('/platform/insights/revenue', { params: fresh ? { fresh: 1 } : {} }),
+  insightsBenchmark: (days, fresh) => api.get('/platform/insights/benchmark', { params: { days, ...(fresh ? { fresh: 1 } : {}) } }),
+  paymentsCsv: (from, to) => api.get('/platform/insights/payments.csv', { params: { from, to }, responseType: 'blob' }),
+  announcements: () => api.get('/platform/announcements'),
+  createAnnouncement: (data) => api.post('/platform/announcements', data),
+  updateAnnouncement: (id, data) => api.put(`/platform/announcements/${id}`, data),
+  deleteAnnouncement: (id) => api.delete(`/platform/announcements/${id}`),
 
   // Support queue - every tenant's tickets, plus IFQM-only internal notes.
   tickets: (params) => api.get('/platform/tickets', { params }),

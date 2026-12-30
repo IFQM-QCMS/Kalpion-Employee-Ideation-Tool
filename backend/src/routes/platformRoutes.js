@@ -8,6 +8,7 @@ import * as support from '../controllers/supportController.js';
 import * as registrations from '../controllers/registrationController.js';
 import * as billing from '../controllers/billingController.js';
 import * as messaging from '../controllers/messagingController.js';
+import * as insights from '../controllers/insightsController.js';
 import { requirePlatformAuth } from '../middleware/auth.js';
 import { heavyLimiter } from '../middleware/rateLimiter.js';
 
@@ -26,12 +27,23 @@ router.delete('/plans/:id', billing.retirePlan);      // retires, never deletes
 router.get('/tenants/:id/subscription', billing.subscription);
 router.post('/tenants/:id/plan', billing.assignPlan);
 router.post('/tenants/:id/trial', billing.setTrial);
+router.post('/tenants/:id/price', billing.setPrice);
 router.post('/tenants/:id/mark-paid', billing.markPaid);
 // Pay as you go: what a month metered, and closing it so the figure stops moving.
 router.get('/tenants/:id/usage', billing.usage);
 router.post('/tenants/:id/usage/close', billing.closeUsageMonth);
 // Every organisation's billing state on one screen - the payments dashboard.
 router.get('/billing/overview', billing.overview);
+// Insights: organisation health, revenue (and the payments CSV for the accountant), comparison.
+router.get('/insights/health', insights.health);
+router.get('/insights/revenue', insights.revenue);
+router.get('/insights/payments.csv', insights.paymentsCsv);
+router.get('/insights/benchmark', insights.benchmark);
+// Announcements from IFQM to organisations.
+router.get('/announcements', insights.listAnnouncements);
+router.post('/announcements', insights.createAnnouncement);
+router.put('/announcements/:id', insights.updateAnnouncement);
+router.delete('/announcements/:id', insights.deleteAnnouncement);
 // The Razorpay merchant account. Platform-wide: IFQM holds one, every organisation pays
 // into it, and the key secret never leaves this server.
 router.get('/billing/gateway', billing.gatewayGet);
@@ -40,6 +52,7 @@ router.post('/billing/gateway/test', heavyLimiter, billing.gatewayTest);
 // Sweep everyone whose period has ended. ?dry_run=1 reports without changing.
 router.post('/billing/sweep', billing.sweep);
 router.post('/billing/send-invoices', billing.sendMonthlyInvoices);
+router.post('/billing/renewal-reminders', billing.renewalReminders);
 
 router.get('/tenants', platform.tenants);                       // action=tenants
 router.get('/tenants/:id', platform.tenantDetail);              // action=tenant_detail
@@ -92,6 +105,8 @@ router.delete('/registrations/whitelist/:id', registrations.whitelistRemove);
 router.get('/activity', platform.loginActivity);   // §12.12 sign-in feed
 
 router.get('/health', platform.health);
+// Server load, who is online, busiest hours and storage per organisation.
+router.get('/system', platform.systemOverview);
 
 // Support queue - every tenant's tickets, plus IFQM-only internal notes.
 router.get('/tickets', support.platformList);

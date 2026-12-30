@@ -36,12 +36,42 @@ async function record(tenantId, event, fields = {}, actor = null) {
         fields.fromPlanId ?? null, fields.toPlanId ?? null,
         fields.fromValue ?? null, fields.toValue ?? null,
         fields.note ? String(fields.note).slice(0, 500) : null,
-        actor?.id ?? null, actor?.name ? String(actor.name).slice(0, 120) : null,
+        // A platform admin's id is "pa_<n>"; the column holds the number. Passing the string
+        // failed the INSERT, so every change made from the console went unrecorded.
+        (Number(String(actor?.id ?? '').replace(/^pa_/, '')) || null), actor?.name ? String(actor.name).slice(0, 120) : null,
       ]
     );
   } catch (e) {
     logger.warn('billing event not recorded', e.message);
   }
+}
+
+/*
+ * What THIS organisation pays. A plan says how often an organisation pays and what it gets;
+ * the platform admin sets the amount per organisation by hand (tenants.price_paise). NULL
+ * there means "the plan's own price". Every screen, the Razorpay order and the reminder
+ * emails read the price through here, so they can never disagree about what is owed.
+ */
+export function effectivePlan(planRow, tenant) {
+  if (!planRow) return null;
+  const custom = tenant && tenant.price_paise !== null && tenant.price_paise !== undefined;
+  const listed = decoratePlan(planRow);
+  if (!custom) return { ...listed, custom_price: false, list_amount_rupees: listed.amount_rupees };
+  const priced = decoratePlan({ ...planRow, amount_paise: Number(tenant.price_paise) || 0 });
+  return { ...priced, custom_price: true, list_amount_rupees: listed.amount_rupees };
+}
+
+/** Rupees as typed ("2,500", "2500.50") to paise; '' / null means "use the plan price". */
+export function parsePrice(value) {
+  if (value === undefined) return undefined;
+  if (value === null || String(value).trim() === '') return null;
+  // Rupee signs, commas and spaces are fine; anything else (letters, a minus sign) is not a price.
+  const cleaned = String(value).replace(/[₹,\s]/g, '').replace(/^rs\.?/i, '');
+  const n = /^\d+(\.\d{1,2})?$/.test(cleaned) ? Number(cleaned) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 100000000) {
+    throw badRequest('Enter the amount to charge in rupees, for example 2500.');
+  }
+  return Math.round(n * 100);
 }
 
 /** Where this organisation stands right now. */
@@ -180,13 +210,15 @@ export async function graceDays() {
 /** Every organisation's billing state on one screen. */
 export async function billingOverview({ warnDays } = {}) {
   const warn = Number.isFinite(Number(warnDays)) ? Number(warnDays)
-    : parseInt(await getPlatformSetting('billing_warn_days'), 10) || 5;
+    : (Number.isFinite(parseInt(await getPlatformSetting('billing_warn_days'), 10))
+      ? parseInt(await getPlatformSetting('billing_warn_days'), 10) : 7);
   const enforce = String(await getPlatformSetting('billing_enforce')) === '1';
   // The same window the sweep uses. Read once here rather than per row.
   const grace = await graceDays();
 
   const [rows] = await masterDb().query(
-    `SELECT t.id, t.name, t.slug, t.status, t.billing_status, t.plan_id,
+    `SELECT t.id, t.name, t.slug, t.status, t.billing_status, t.plan_id, t.price_paise,
+            t.expected_users,
             t.trial_days, t.trial_ends_at, t.period_start, t.period_end,
             t.billing_note, t.created_at, t.last_login_at,
             p.name AS plan_name, p.code AS plan_code, p.tier AS plan_tier,
@@ -212,12 +244,12 @@ export async function billingOverview({ warnDays } = {}) {
   };
 
   const organisations = rows.map((t) => {
-    const state = billingState(t, { graceDays: grace });
-    const plan = t.plan_id ? decoratePlan({
+    const state = billingState({ ...t, plan_cycle: t.billing_cycle }, { graceDays: grace });
+    const plan = t.plan_id ? effectivePlan({
       id: t.plan_id, name: t.plan_name, code: t.plan_code, tier: t.plan_tier,
       amount_paise: t.amount_paise, billing_cycle: t.billing_cycle,
       gst_percent: t.gst_percent, gst_mode: t.gst_mode, max_users: t.max_users,
-    }) : null;
+    }, t) : null;
 
     const total = plan ? priceBreakdown(plan).total_paise : 0;
 
@@ -247,10 +279,15 @@ export async function billingOverview({ warnDays } = {}) {
       status: t.status,
       created_at: t.created_at,
       last_login_at: t.last_login_at,
+      expected_users: t.expected_users,
       plan: plan && {
         id: plan.id, name: plan.name, code: plan.code, tier: plan.tier,
         amount_rupees: plan.amount_rupees, total_rupees: plan.total_rupees,
-        cycle_label: plan.cycle_label, max_users: plan.max_users,
+        base_rupees: plan.base_rupees, gst_rupees: plan.gst_rupees,
+        cycle_label: plan.cycle_label, billing_cycle: plan.billing_cycle,
+        max_users: plan.max_users,
+        custom_price: plan.custom_price, list_amount_rupees: plan.list_amount_rupees,
+        is_lifetime: plan.is_lifetime, is_payg: plan.is_payg,
       },
       billing: {
         ...state,
@@ -285,7 +322,7 @@ export async function subscriptionFor(tenantId) {
   let plan = null;
   if (tenant.plan_id) {
     const [[row]] = await masterDb().execute('SELECT * FROM plans WHERE id = ? LIMIT 1', [tenant.plan_id]);
-    plan = decoratePlan(row);
+    plan = effectivePlan(row, tenant);
   }
   let events = [];
   try {
@@ -306,10 +343,13 @@ export async function subscriptionFor(tenantId) {
   const quota = await usageFor(tenant.id);
   const grace = await graceDays();
 
+  const warnRaw = parseInt(await getPlatformSetting('billing_warn_days'), 10);
   return {
     success: true,
     quota,
     grace_days: grace,
+    // How many days before the end the organisation is warned - the banner reads this.
+    warn_days: Number.isFinite(warnRaw) && warnRaw >= 0 ? warnRaw : 7,
     subscription: {
       tenant_id: tenant.id,
       billing_status: tenant.billing_status,
@@ -339,7 +379,7 @@ export async function defaultTrialDays() {
 }
 
 /** Put an organisation on a plan, with a trial. */
-export async function assignPlan(tenantId, { planId, trialDays, note } = {}, actor = null) {
+export async function assignPlan(tenantId, { planId, trialDays, note, price } = {}, actor = null) {
   const id = Number(tenantId) || 0;
   const [[tenant]] = await masterDb().execute('SELECT * FROM tenants WHERE id = ? LIMIT 1', [id]);
   if (!tenant) throw notFound('Organisation not found.');
@@ -359,14 +399,14 @@ export async function assignPlan(tenantId, { planId, trialDays, note } = {}, act
       ? await defaultTrialDays()
       : Math.max(0, Math.min(365, parseInt(trialDays, 10) || 0)));
 
-  // A trial runs on the trial plan, never on a paid one.
-  if (days > 0 && plan.tier !== 'trial') {
-    throw badRequest(
-      `"${plan.name}" is a paid plan, so it cannot run as a trial. `
-      + 'Leave the organisation on the Trial plan while it evaluates, then assign '
-      + `"${plan.name}" with a trial length of 0 when it converts - the paid period starts then.`
-    );
-  }
+  /*
+   * A free trial may come first on ANY plan: the organisation uses Kalpion free for `days`,
+   * and the first paid period of this plan starts the day the trial ends (never before), so
+   * nobody pays for days they were still evaluating. This used to be refused for paid plans,
+   * which forced a two-step dance (Trial plan, then the real plan later) that was easy to
+   * forget - and an organisation left on the Trial plan was never asked to pay.
+   */
+  const pricePaise = parsePrice(price);
 
   const now = new Date();
   const lifetime = lifetimePlan;
@@ -385,28 +425,40 @@ export async function assignPlan(tenantId, { planId, trialDays, note } = {}, act
   } else if (days > 0) {
     billingStatus = 'trial';
     trialEnds = addDays(now, days);
-    // The paid period starts when the trial ends, so the organisation is never billed for days
-    // it was still evaluating.
+    // Nothing has been paid yet: the first paid period begins when the trial ends and runs for
+    // one cycle from whenever it is paid for (see markPaid). Storing trial end + one cycle here
+    // used to hand a free cycle to anybody who paid during the trial.
     periodStart = trialEnds;
-    periodEnd = addDays(trialEnds, cycleDays);
+    periodEnd = trialEnds;
   } else {
     billingStatus = 'active';
     periodStart = now;
     periodEnd = addDays(now, cycleDays);
   }
 
+  // A price left out of the request keeps whatever this organisation was already charged.
+  const newPrice = pricePaise === undefined ? (tenant.price_paise ?? null) : pricePaise;
+
   await masterDb().execute(
     `UPDATE tenants
-        SET plan_id = ?, trial_days = ?, trial_ends_at = ?, billing_status = ?,
+        SET plan_id = ?, price_paise = ?, trial_days = ?, trial_ends_at = ?, billing_status = ?,
             period_start = ?, period_end = ?, billing_note = ?
       WHERE id = ?`,
     [
-      plan.id, days, trialEnds ? sqlDate(trialEnds) : null, billingStatus,
+      plan.id, (lifetime ? null : newPrice), days, trialEnds ? sqlDate(trialEnds) : null, billingStatus,
       sqlDate(periodStart), periodEnd ? sqlDate(periodEnd) : null,
       note ? String(note).slice(0, 500) : tenant.billing_note,
       id,
     ]
   );
+
+  // Moving onto a plan clears a hold that was only ever about non-payment: the new terms
+  // have just been agreed.
+  if (heldForNonPayment(tenant)) {
+    await masterDb().execute("UPDATE tenants SET status = 'active', billing_note = ? WHERE id = ?",
+      [note ? String(note).slice(0, 500) : null, id]);
+    await record(id, 'reinstated', { note: 'New plan assigned' }, actor);
+  }
 
   // The request allowance comes from the plan, and limits are cached for a minute.
   invalidateQuotaCache(id);
@@ -414,19 +466,52 @@ export async function assignPlan(tenantId, { planId, trialDays, note } = {}, act
   await record(id, tenant.plan_id ? 'plan_changed' : 'plan_assigned', {
     fromPlanId: tenant.plan_id, toPlanId: plan.id,
     fromValue: tenant.plan_id ? `${tenant.trial_days} day trial` : null,
-    toValue: days ? `${days} day trial` : 'no trial',
+    toValue: [days ? `${days} day trial` : 'no trial',
+      newPrice != null && !lifetime ? `Rs ${(newPrice / 100).toLocaleString('en-IN')} per cycle` : null]
+      .filter(Boolean).join(', '),
     note,
   }, actor);
 
+  const priceText = !lifetime && newPrice != null
+    ? ` Charging Rs ${(newPrice / 100).toLocaleString('en-IN')} ${String(plan.billing_cycle).replace('_', '-')}.`
+    : '';
   return {
     success: true,
-    message: paygPlan
+    message: (paygPlan
       ? `${tenant.name} is on ${plan.name}. Each month is billed for the people who signed in.`
       : lifetime
       ? `${tenant.name} is on ${plan.name}. It never expires and will not be billed again.`
       : (days
-        ? `${tenant.name} is on ${plan.name} with a ${days}-day trial.`
-        : `${tenant.name} is on ${plan.name}, billing from today.`),
+        ? `${tenant.name} is on ${plan.name} with a ${days}-day free trial. The first payment is due when the trial ends.`
+        : `${tenant.name} is on ${plan.name}, billing from today.`)) + priceText,
+  };
+}
+
+/** Change what one organisation is charged, without touching its dates. */
+export async function setPrice(tenantId, price, actor = null, note = '') {
+  const id = Number(tenantId) || 0;
+  const [[tenant]] = await masterDb().execute('SELECT * FROM tenants WHERE id = ? LIMIT 1', [id]);
+  if (!tenant) throw notFound('Organisation not found.');
+  if (!tenant.plan_id) throw badRequest('Put this organisation on a plan first.');
+  const [[plan]] = await masterDb().execute('SELECT * FROM plans WHERE id = ? LIMIT 1', [tenant.plan_id]);
+  if (isLifetime(plan?.billing_cycle)) {
+    throw badRequest(`${tenant.name} is on a lifetime plan - there is nothing to charge.`);
+  }
+  const paise = parsePrice(price ?? '');
+  const before = tenant.price_paise == null ? Number(plan.amount_paise) : Number(tenant.price_paise);
+  await masterDb().execute('UPDATE tenants SET price_paise = ? WHERE id = ?', [paise, id]);
+  const after = paise == null ? Number(plan.amount_paise) : paise;
+  await record(id, 'price_changed', {
+    toPlanId: tenant.plan_id,
+    fromValue: `Rs ${(before / 100).toLocaleString('en-IN')}`,
+    toValue: paise == null ? `plan price (Rs ${(after / 100).toLocaleString('en-IN')})` : `Rs ${(after / 100).toLocaleString('en-IN')}`,
+    note,
+  }, actor);
+  return {
+    success: true,
+    message: paise == null
+      ? `${tenant.name} now pays the plan price, Rs ${(after / 100).toLocaleString('en-IN')}.`
+      : `${tenant.name} will be charged Rs ${(after / 100).toLocaleString('en-IN')} per ${plan.billing_cycle.replace('_', '-')} cycle.`,
   };
 }
 
@@ -436,15 +521,22 @@ export async function setTrialDays(tenantId, days, actor = null, note = '') {
   const [[tenant]] = await masterDb().execute('SELECT * FROM tenants WHERE id = ? LIMIT 1', [id]);
   if (!tenant) throw notFound('Organisation not found.');
 
-  const n = Math.max(0, Math.min(365, parseInt(days, 10)));
-  if (!Number.isFinite(n)) throw badRequest('Enter a number of days between 0 and 365.');
+  // Checked BEFORE clamping: Math.max(0, NaN) is NaN, so the old order let "abc" through as
+  // a NaN trial length that MariaDB then refused with an unhelpful error.
+  const parsed = parseInt(days, 10);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 365) {
+    throw badRequest('Enter a number of days between 0 and 365.');
+  }
+  const n = parsed;
 
   const before = daysUntil(tenant.trial_ends_at);
   const trialEnds = n > 0 ? addDays(new Date(), n) : null;
 
   // Push the paid period out to start when the new trial ends, so extending a trial does not
-  // leave the organisation billed for days it did not use.
-  let cycleDays = 365;
+  // leave the organisation billed for days it did not use. With no plan yet there is no paid
+  // period at all: it used to be given a made-up 365-day one, so an organisation whose trial
+  // ended before anybody chose a plan read as "Paid - 300 days left" without paying anything.
+  let cycleDays = null;
   if (tenant.plan_id) {
     const [[plan]] = await masterDb().execute(
       'SELECT billing_cycle FROM plans WHERE id = ? LIMIT 1', [tenant.plan_id]
@@ -459,21 +551,37 @@ export async function setTrialDays(tenantId, days, actor = null, note = '') {
 
   let periodStart = tenant.period_start;
   let periodEnd = tenant.period_end;
+  let status = tenant.billing_status;
   if (trialEnds) {
-    periodStart = sqlDate(trialEnds);
-    periodEnd = sqlDate(addDays(trialEnds, cycleDays));
+    status = 'trial';
+    // As in assignPlan: no paid period exists until it is paid for.
+    periodStart = cycleDays ? sqlDate(trialEnds) : null;
+    periodEnd = cycleDays ? sqlDate(trialEnds) : null;
+  } else if (tenant.billing_status === 'trial') {
+    /*
+     * Ending a trial early. The paid period was scheduled to begin when the trial ended, so
+     * it is brought forward to begin today - leaving it in the future handed the organisation
+     * the unused trial days on top of a full paid period. Without a plan there is nothing to
+     * be billed for yet, so the organisation simply has no running period.
+     */
+    status = 'active';
+    const now = new Date();
+    periodStart = cycleDays ? sqlDate(now) : null;
+    periodEnd = cycleDays ? sqlDate(addDays(now, cycleDays)) : null;
   }
 
   await masterDb().execute(
     `UPDATE tenants SET trial_days = ?, trial_ends_at = ?, billing_status = ?,
             period_start = ?, period_end = ?
       WHERE id = ?`,
-    [
-      n, trialEnds ? sqlDate(trialEnds) : null,
-      n > 0 ? 'trial' : (tenant.billing_status === 'trial' ? 'active' : tenant.billing_status),
-      periodStart, periodEnd, id,
-    ]
+    [n, trialEnds ? sqlDate(trialEnds) : null, status, periodStart, periodEnd, id]
   );
+
+  // A fresh trial lifts a hold that was only about non-payment.
+  if (trialEnds && heldForNonPayment(tenant)) {
+    await masterDb().execute("UPDATE tenants SET status = 'active', billing_note = NULL WHERE id = ?", [id]);
+    await record(id, 'reinstated', { note: 'Free trial granted' }, actor);
+  }
 
   await record(id, (before ?? 0) <= n ? 'trial_extended' : 'trial_shortened', {
     fromValue: before === null ? 'no trial' : `${before} day(s) left`,
@@ -490,7 +598,7 @@ export async function setTrialDays(tenantId, days, actor = null, note = '') {
 }
 
 /** Record that an organisation has paid for the next period. */
-export async function markPaid(tenantId, { periods = 1, note = '' } = {}, actor = null) {
+export async function markPaid(tenantId, { periods = 1, note = '', amountRupees, recordPayment = true } = {}, actor = null) {
   const id = Number(tenantId) || 0;
   const [[tenant]] = await masterDb().execute('SELECT * FROM tenants WHERE id = ? LIMIT 1', [id]);
   if (!tenant) throw notFound('Organisation not found.');
@@ -518,9 +626,13 @@ export async function markPaid(tenantId, { periods = 1, note = '' } = {}, actor 
 
   // Extend from whichever is later: the current period end, or today. Extending from a
   // lapsed end date would sell them days that have already gone by.
-  const from = tenant.period_end && new Date(tenant.period_end) > new Date()
-    ? new Date(tenant.period_end)
-    : new Date();
+  // Paid during a free trial, the period starts when the trial ends - the trial days are
+  // still theirs, and they are not charged for them.
+  const asDate = (v) => (v ? new Date(`${String(v).replace(' ', 'T')}${/Z|[+-]\d\d:?\d\d$/.test(String(v)) ? '' : 'Z'}`) : null);
+  const now = new Date();
+  const trialEnd = tenant.billing_status === 'trial' ? asDate(tenant.trial_ends_at) : null;
+  const paidTo = tenant.billing_status === 'trial' ? null : asDate(tenant.period_end);
+  const from = [trialEnd, paidTo].filter((d) => d && d > now).sort((a, b) => b - a)[0] || now;
   const until = addDays(from, cycleDays * n);
 
   await masterDb().execute(
@@ -538,9 +650,38 @@ export async function markPaid(tenantId, { periods = 1, note = '' } = {}, actor 
     await record(id, 'reinstated', { note: 'Payment received' }, actor);
   }
 
+  /*
+   * A payment recorded by hand (cheque, bank transfer) is written to payment_attempts like an
+   * online one, with the amount, so revenue and the organisation's own payment history count
+   * it. Razorpay writes its own row first and calls this with recordPayment: false.
+   */
+  let paidPaise = null;
+  if (recordPayment) {
+    const eff = effectivePlan(plan, tenant);
+    const listedPaise = Math.round((Number(eff?.total_rupees) || 0) * 100) * n;
+    const given = parsePrice(amountRupees);
+    paidPaise = given == null ? listedPaise : given;
+    const rate = Number(plan?.gst_percent) || 0;
+    // GST portion of what was received, in the same way the plan treats its price.
+    const gstPaise = rate > 0 ? Math.round(paidPaise - paidPaise / (1 + rate / 100)) : 0;
+    try {
+      await masterDb().execute(
+        `INSERT INTO payment_attempts
+           (tenant_id, plan_id, order_ref, amount_paise, gst_paise, currency, periods, status,
+            actor_email, actor_name, note, paid_at)
+         VALUES (?,?,?,?,?, 'INR', ?, 'paid', ?, ?, ?, NOW())`,
+        [id, tenant.plan_id, `MANUAL-${id}-${Date.now()}`, paidPaise, gstPaise, n,
+          actor?.email || null, actor?.name ? String(actor.name).slice(0, 120) : null,
+          `Recorded by IFQM${note ? `: ${String(note).slice(0, 450)}` : ''}`]
+      );
+    } catch (e) {
+      logger.warn(`billing: manual payment row for tenant ${id} not written`, e.message);
+    }
+  }
+
   await record(id, 'marked_paid', {
     toPlanId: tenant.plan_id,
-    toValue: `paid to ${sqlDate(until).slice(0, 10)}`,
+    toValue: `paid to ${sqlDate(until).slice(0, 10)}${paidPaise != null ? ` (Rs ${(paidPaise / 100).toLocaleString('en-IN')})` : ''}`,
     note,
   }, actor);
 
@@ -621,7 +762,19 @@ export async function sweepLapsed({ dryRun = false } = {}) {
 async function orgAdmins(tenant) {
   try {
     const { getTenantPool } = await import('../database/tenant.js');
-    const db = getTenantPool(tenant);
+    /*
+     * The callers hand in a narrow row (id, name, slug...) without db_name, and a pool opened
+     * on an undefined database fails every query with "No database selected" - which the
+     * catch below turned into "no administrators". So every overdue reminder, hold notice and
+     * invoice silently reached nobody. The full row is fetched when it is missing.
+     */
+    let row = tenant;
+    if (!row?.db_name) {
+      const [[full]] = await masterDb().execute('SELECT * FROM tenants WHERE id = ? LIMIT 1', [Number(tenant?.id) || 0]);
+      if (!full) return [];
+      row = full;
+    }
+    const db = getTenantPool(row);
     const [rows] = await db.query(
       "SELECT name, email FROM users WHERE role IN ('admin','super_admin') AND status='active' AND email <> ''"
     );
@@ -693,63 +846,160 @@ function billingUrl() {
   return base ? `${base}/billing` : '/billing';
 }
 
-export async function sendMonthlyInvoices() {
+/** Organisations that owe money for a recurring plan, with what each one is charged. */
+async function payingOrganisations() {
   const [rows] = await masterDb().query(
-    `SELECT t.id, t.name, t.slug, t.plan_id, t.billing_status, t.period_end, p.name AS plan_name, p.total_rupees
+    `SELECT t.*, p.name AS plan_name, p.code AS plan_code, p.tier AS plan_tier,
+            p.amount_paise AS plan_amount_paise, p.billing_cycle, p.gst_percent, p.gst_mode,
+            p.max_users
        FROM tenants t
-       LEFT JOIN plans p ON p.id = t.plan_id
-      WHERE t.status = 'active' AND t.plan_id IS NOT NULL`
+       JOIN plans p ON p.id = t.plan_id
+      WHERE t.status <> 'deleted'`
   );
+  return rows.map((t) => {
+    const plan = effectivePlan({
+      id: t.plan_id, name: t.plan_name, code: t.plan_code, tier: t.plan_tier,
+      amount_paise: t.plan_amount_paise, billing_cycle: t.billing_cycle,
+      gst_percent: t.gst_percent, gst_mode: t.gst_mode, max_users: t.max_users,
+    }, t);
+    return { tenant: t, plan };
+  });
+}
 
+/** Put a notice in the bell of every administrator of one organisation. */
+async function notifyAdminsInApp(tenant, title, message) {
+  try {
+    const { getTenantPool } = await import('../database/tenant.js');
+    const { addNotification } = await import('./coreHelpers.js');
+    const db = getTenantPool(tenant);
+    const [urows] = await db.query("SELECT id FROM users WHERE role IN ('admin','super_admin') AND status = 'active'");
+    for (const u of urows) await addNotification(db, u.id, title, message);
+    return urows.length;
+  } catch (e) {
+    logger.warn(`billing: in-app notice for ${tenant.slug} failed`, e.message);
+    return 0;
+  }
+}
+
+const esc = (v) => String(v ?? '').replace(/[<>&"]/g, '');
+const rupeeText = (rupees) => `Rs ${Number(rupees || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+/*
+ * "Your payment is due" - to every organisation that pays a recurring plan and has money to
+ * pay. It used to go to every organisation with a plan, lifetime founding members and
+ * organisations still on a free trial included, always said "Monthly" whatever the cycle,
+ * and showed Rs 0 because it read a column (plans.total_rupees) that does not exist.
+ */
+export async function sendMonthlyInvoices() {
   const { sendZeptoMail, mailConfig } = await import('./zeptoMailService.js');
   const cfg = await mailConfig();
+  const grace = await graceDays();
   let count = 0;
+  let skipped = 0;
 
-  for (const t of rows) {
+  for (const { tenant: t, plan } of await payingOrganisations()) {
+    const state = billingState({ ...t, plan_cycle: plan.billing_cycle }, { graceDays: grace });
+    const owes = !plan.is_lifetime && !plan.is_payg && Number(plan.total_rupees) > 0
+      && t.status !== 'deleted' && ['active', 'past_due', 'expired'].includes(state.state);
+    if (!owes) { skipped += 1; continue; }
+
+    const amount = rupeeText(plan.total_rupees);
+    const due = state.ends_at ? new Date(state.ends_at).toLocaleDateString('en-IN') : 'now';
     const admins = await orgAdmins(t);
-    if (!admins.length) continue;
-    const amountStr = `₹${Number(t.total_rupees || 0).toLocaleString('en-IN')}`;
-    const dueDate = t.period_end ? new Date(t.period_end).toLocaleDateString('en-IN') : 'End of Month';
 
     const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.6;color:#111">
   <p>Hello,</p>
-  <p>This is the monthly subscription invoice notice for <b>${String(t.name).replace(/[<>&]/g, '')}</b> on Kalpion.</p>
-  <p><b>Plan:</b> ${t.plan_name || 'Standard'}<br>
-  <b>Monthly Amount:</b> ${amountStr}<br>
-  <b>Due Date:</b> ${dueDate}</p>
-  <p>Please complete your payment directly from your admin panel under <b>Settings &rarr; Billing</b> or via Razorpay.</p>
-  <p style="margin-top:16px"><a href="${billingUrl()}" style="background:#4f46e5;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block">Pay Monthly Invoice Now</a></p>
+  <p>This is the subscription payment notice for <b>${esc(t.name)}</b> on Kalpion.</p>
+  <p><b>Plan:</b> ${esc(plan.name)} (${esc(plan.cycle_label)})<br>
+  <b>Amount:</b> ${amount}${Number(plan.gst_rupees) > 0 ? ` (includes GST ${rupeeText(plan.gst_rupees)})` : ''}<br>
+  <b>Due:</b> ${esc(due)}</p>
+  <p>You can pay from <b>Billing</b> inside Kalpion.</p>
+  <p style="margin-top:16px"><a href="${billingUrl()}" style="background:#4f46e5;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block">Open Billing</a></p>
 </div>`;
 
     if (cfg.zepto_enabled) {
       for (const a of admins) {
         await sendZeptoMail({
           to: a.email, toName: a.name, cfg,
-          subject: `Monthly Invoice (${amountStr}) - ${t.name}`,
+          subject: `Kalpion subscription - ${amount} due ${due} - ${t.name}`,
           html,
         }).catch(() => {});
       }
     }
-
-    try {
-      const { getTenantPool } = await import('../database/tenant.js');
-      const { addNotification } = await import('./coreHelpers.js');
-      const tenantDb = getTenantPool(t);
-      const [urows] = await tenantDb.query("SELECT id FROM users WHERE role IN ('admin','super_admin')");
-      for (const u of urows) {
-        await addNotification(tenantDb, u.id, 'Monthly Invoice Issued', `Monthly subscription invoice for ${t.plan_name || 'Plan'} (${amountStr}) is due. Pay under Billing.`);
-      }
-    } catch (e) {
-      logger.warn(`Failed to add in-app monthly invoice notif for ${t.slug}`, e.message);
-    }
-
-    count++;
+    await notifyAdminsInApp(t, 'Subscription payment due',
+      `Your ${plan.cycle_label.toLowerCase()} subscription (${plan.name}, ${amount}) is due ${due}. Pay under Billing.`);
+    count += 1;
   }
 
-  return { success: true, count, message: `Sent monthly invoice payment notices to ${count} organization(s).` };
+  return {
+    success: true, count, skipped,
+    message: `Payment notices sent to ${count} organisation(s). ${skipped} skipped (free trial, lifetime, pay-as-you-go or nothing to charge).`,
+  };
+}
+
+/*
+ * The 7-day warning, applied to every organisation - those that exist today and every one
+ * created later, because it runs over the tenants table rather than anything set per
+ * organisation. Each administrator gets one notice in the bell (and one email if platform
+ * mail is configured) per trial or paid period, the first time that period enters its
+ * last `warn_days` days. The banner on every page says the same thing until it is renewed.
+ */
+export async function sendRenewalReminders({ dryRun = false } = {}) {
+  const warnRaw = parseInt(await getPlatformSetting('billing_warn_days'), 10);
+  const warn = Number.isFinite(warnRaw) && warnRaw >= 0 ? warnRaw : 7;
+  const grace = await graceDays();
+  const [rows] = await masterDb().query(
+    `SELECT t.*, p.billing_cycle AS plan_cycle, p.name AS plan_name
+       FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id
+      WHERE t.status = 'active' AND t.billing_status IN ('trial','active')`
+  );
+  let sent = 0;
+  for (const t of rows) {
+    const state = billingState(t, { graceDays: grace });
+    if (state.days_left == null || state.days_left < 0 || state.days_left > warn || !state.ends_at) continue;
+    // One reminder per period: the period's end date is the key.
+    const key = `ends ${sqlDate(state.ends_at).slice(0, 10)}`;
+    const [[done]] = await masterDb().execute(
+      "SELECT id FROM tenant_billing_events WHERE tenant_id = ? AND event = 'renewal_reminder' AND to_value = ? LIMIT 1",
+      [t.id, key]
+    );
+    if (done) continue;
+    sent += 1;
+    if (dryRun) continue;
+
+    const trial = state.state === 'trial';
+    const when = new Date(state.ends_at).toLocaleDateString('en-IN');
+    const what = trial ? 'free trial' : 'subscription';
+    await notifyAdminsInApp(t,
+      trial ? 'Free trial ending soon' : 'Subscription ending soon',
+      `Your Kalpion ${what} ends in ${state.days_left} day(s), on ${when}. Open Billing to renew and keep access running.`);
+    try {
+      const { sendZeptoMail, mailConfig } = await import('./zeptoMailService.js');
+      const cfg = await mailConfig();
+      if (cfg.zepto_enabled) {
+        for (const a of await orgAdmins(t)) {
+          await sendZeptoMail({
+            to: a.email, toName: a.name, cfg,
+            subject: `Your Kalpion ${what} ends in ${state.days_left} day(s) - ${t.name}`,
+            html: `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.6;color:#111">
+  <p>Hello,</p>
+  <p>The Kalpion ${what} for <b>${esc(t.name)}</b> ends on <b>${esc(when)}</b> (${state.days_left} day(s) from now).</p>
+  <p>Please renew from <b>Billing</b> inside Kalpion so your team keeps access.</p>
+  <p style="margin-top:16px"><a href="${billingUrl()}" style="background:#4f46e5;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold;display:inline-block">Open Billing</a></p>
+</div>`,
+          }).catch(() => {});
+        }
+      }
+    } catch (e) {
+      logger.warn(`billing: renewal email for ${t.slug} failed`, e.message);
+    }
+    await record(t.id, 'renewal_reminder', { toValue: key, note: `${state.days_left} day(s) left` });
+  }
+  return { success: true, reminded: sent, warn_days: warn, dry_run: !!dryRun };
 }
 
 export default {
-  billingState, subscriptionFor, assignPlan, setTrialDays, markPaid,
+  billingState, subscriptionFor, assignPlan, setTrialDays, markPaid, setPrice, effectivePlan,
   sweepLapsed, billingOverview, graceDays, updateGateway, defaultTrialDays, daysUntil, sendMonthlyInvoices,
+  sendRenewalReminders,
 };

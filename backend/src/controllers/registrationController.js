@@ -61,6 +61,7 @@ export const approve = asyncHandler(async (req, res) =>
     // exactly this moment.
     planId: req.body?.plan_id || null,
     trialDays: req.body?.trial_days,
+    priceRupees: req.body?.price_rupees,
     billingNote: req.body?.billing_note || '',
   }))
 );

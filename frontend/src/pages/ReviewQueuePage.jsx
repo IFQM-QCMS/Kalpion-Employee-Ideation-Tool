@@ -94,6 +94,8 @@ export default function ReviewQueuePage() {
     if (!selected.size) return;
     const ids     = [...selected];
     const comment = decision === 'Rejected' ? (prompt(t('bulk.reject_reason')) || '') : '';
+    // Cancelled or left empty: nothing is rejected without a reason the authors can read.
+    if (decision === 'Rejected' && !comment.trim()) { showToast(t('review.reject_needs_reason'), 'warning'); return; }
     const action  = decision === 'Rejected' ? t('review.reject') : t('review.approve');
     if (!confirm(t('bulk.confirm', { action, n: ids.length }))) return;
     try {

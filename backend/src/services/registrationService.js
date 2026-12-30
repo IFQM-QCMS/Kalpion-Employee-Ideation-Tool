@@ -219,6 +219,14 @@ export function validateApplication(body) {
     throw badRequest('Enter a realistic number of employees.');
   }
 
+  // How many people will actually use Kalpion - usually fewer than the whole headcount, and
+  // the figure the platform admin prices against.
+  const expectedUsers = body.expected_users === '' || body.expected_users == null
+    ? null : Number(body.expected_users);
+  if (expectedUsers != null && (!Number.isInteger(expectedUsers) || expectedUsers < 1 || expectedUsers > 100000)) {
+    throw badRequest('Enter how many people will use Kalpion (a whole number, 1 or more).');
+  }
+
   const year = body.year_established === '' || body.year_established == null
     ? null : Number(body.year_established);
   const thisYear = new Date().getFullYear();
@@ -258,6 +266,7 @@ export function validateApplication(body) {
     if (!value) throw badRequest(`Enter your ${label}.`);
   }
   if (employeeCount == null) throw badRequest('Enter your number of employees.');
+  if (expectedUsers == null) throw badRequest('Enter how many people from your organisation will use Kalpion.');
   if (year == null) throw badRequest('Enter the year your business was established.');
 
   if (!body.accepted_terms) {
@@ -278,6 +287,7 @@ export function validateApplication(body) {
     sector: str(body.sector).slice(0, 100) || null,
     nic_code: nic || null,
     employee_count: employeeCount,
+    expected_users: expectedUsers,
     annual_turnover_band: turnover || null,
     year_established: year,
     address_line: str(body.address_line).slice(0, 255) || null,
@@ -338,6 +348,7 @@ export async function notifyPlatformOfApplication(reg, reference, registrationId
     ${line('Requested code', reg.proposed_slug)}
     ${line('Sector', reg.sector)}
     ${line('Employees', reg.employee_count)}
+    ${line('Expected Kalpion users', reg.expected_users)}
     ${line('Location', [reg.city, reg.state].filter(Boolean).join(', '))}
   </table>
   <p style="margin:16px 0 0">Both the email address and the mobile number were verified by
@@ -411,15 +422,15 @@ export async function submitRegistration(body, meta = {}) {
   const [res] = await master.execute(
     `INSERT INTO tenant_registrations
        (company_name, proposed_slug, email_domain, website, udyam_number, gstin, pan, cin,
-        entity_type, enterprise_category, sector, nic_code, employee_count,
+        entity_type, enterprise_category, sector, nic_code, employee_count, expected_users,
         annual_turnover_band, year_established, address_line, city, state, pincode, country,
         contact_name, contact_designation, contact_email, contact_phone, accepted_terms, submitted_ip,
         contact_email_verified, contact_phone_verified)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,1)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,1)`,
     [
       row.company_name, row.proposed_slug, row.email_domain, row.website, row.udyam_number,
       row.gstin, row.pan, row.cin, row.entity_type, row.enterprise_category, row.sector,
-      row.nic_code, row.employee_count, row.annual_turnover_band, row.year_established,
+      row.nic_code, row.employee_count, row.expected_users, row.annual_turnover_band, row.year_established,
       row.address_line, row.city, row.state, row.pincode, row.country,
       row.contact_name, row.contact_designation, row.contact_email, row.contact_phone,
       row.accepted_terms, str(meta.ip).slice(0, 45) || null,
@@ -608,7 +619,7 @@ async function requireRegistration(id) {
 /** Provisions the tenant and hands back a one-time admin password. */
 export async function approveRegistration(id, {
   adminId = null, adminName = null, slug: slugOverride = '',
-  planId = null, trialDays = null, billingNote = '',
+  planId = null, trialDays = null, billingNote = '', priceRupees = undefined,
 } = {}) {
   const reg = await requireRegistration(id);
   if (reg.status !== 'pending') {
@@ -656,14 +667,13 @@ export async function approveRegistration(id, {
 
   if (effectivePlanId) {
     try {
-      const [[chosen]] = await master.execute(
-        'SELECT tier FROM plans WHERE id = ? LIMIT 1', [effectivePlanId]
-      );
+      // The approver decides both: the free trial runs first on any plan, and the first
+      // payment of the chosen plan falls due when it ends.
       await assignPlan(created.tenant_id, {
         planId: effectivePlanId,
-        // A paid plan starts paying; only the trial plan carries trial days.
-        trialDays: chosen && chosen.tier !== 'trial' ? 0 : days,
+        trialDays: days,
         note: billingNote,
+        price: priceRupees,
       }, { id: adminId, name: adminName });
     } catch (e) {
       // A billing mishap must not undo a workspace that has just been created. The organisation
@@ -689,7 +699,8 @@ export async function approveRegistration(id, {
 
   // The approved organisation's own domain becomes its tenant domain, so a user arriving
   // from a company link resolves to the right org without a code.
-  await master.execute('UPDATE tenants SET domain = ? WHERE id = ?', [reg.email_domain, created.tenant_id]);
+  await master.execute('UPDATE tenants SET domain = ?, expected_users = ? WHERE id = ?',
+    [reg.email_domain, reg.expected_users ?? null, created.tenant_id]);
 
   logger.info(`registration REG-${reg.id} approved → tenant ${slug} (${created.tenant_id})`);
 
