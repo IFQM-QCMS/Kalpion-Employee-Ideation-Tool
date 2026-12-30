@@ -92,10 +92,10 @@ export default function Topbar({ onToggleSidebar, mobile = false }) {
   /* Opening the panel always fetches the latest - it used to show whatever was loaded up to
      two minutes earlier. */
   function toggleNotif() {
-    setShowNotif((v) => {
-      if (!v) loadNotifications();
-      return !v;
-    });
+    // The fetch sits outside the state update: inside it, React may run the updater twice and
+    // fire two requests.
+    if (!showNotif) loadNotifications();
+    setShowNotif((v) => !v);
   }
 
   const pageTitle = PAGE_TITLES[location.pathname]
@@ -233,19 +233,16 @@ export default function Topbar({ onToggleSidebar, mobile = false }) {
             title={t('topbar.notifications')}
             role="button"
             tabIndex={0}
-            aria-label={t('topbar.notifications')}
+            aria-label={unreadCount > 0 ? `${t('topbar.notifications')} (${unreadCount})` : t('topbar.notifications')}
             aria-haspopup="true"
             aria-expanded={showNotif}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleNotif(); } }}
-            style={{ display:'flex',alignItems:'center',justifyContent:'center' }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 01-3.46 0"/>
             </svg>
             {unreadCount > 0 && (
-              <div className="notif-badge" style={{ position:'relative',top:'auto',right:'auto',margin:0 }}>
-                {unreadCount}
-              </div>
+              <span className="notif-badge">{unreadCount > 99 ? '99+' : unreadCount}</span>
             )}
           </div>
 

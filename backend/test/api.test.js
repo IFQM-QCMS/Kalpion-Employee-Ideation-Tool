@@ -6852,3 +6852,37 @@ test('workflow hardening: a rejection needs a reason, authors cannot set their s
 
   await api('POST', '/api/settings', { token: AADMIN, body: { approval_stages: 'originator,immediate_manager,department_manager,plant_head' } });
 });
+
+test('a stage the author\'s own line passes over is skipped, not opened to every holder in the organisation', async () => {
+  await api('POST', '/api/settings', { token: AADMIN, body: { approval_stages: 'originator,immediate_manager,department_manager,plant_head' } });
+  const mk = async (email, role, phone, extra = {}) => {
+    const r = await api('POST', '/api/users', {
+      token: AADMIN,
+      body: { name: `RT ${role}`, email, password: 'RouteTest1234', role, employee_id: 'SKIP' + phone.slice(-3), phone, department: 'Press', ...extra },
+    });
+    assert.equal(r.data.success, true, JSON.stringify(r.data));
+    return r.data.user_id;
+  };
+  const dmId = await mk('skip.dm@orga.test', 'department_manager', '+919812346201');
+  await mk('skip.emp@orga.test', 'employee', '+919812346202', { manager_id: dmId });
+  const empTok = (await login('skip.emp@orga.test', 'RouteTest1234', 'orga')).token;
+  // The organisation has several managers, none of them in this employee's line.
+  const [{ c }] = await sql('ifqm_test_a', "SELECT COUNT(*) AS c FROM ifqm_test_a.users WHERE role = 'manager' AND status = 'active'");
+  assert.ok(Number(c) > 1, 'needs more than one manager elsewhere for the old fallback to show');
+
+  const sub = await api('POST', '/api/ideas/submit', {
+    token: empTok,
+    body: { title: 'Direct report routing check', present_situation: 'Press dies are changed without a checklist.', proposed_solution: 'A laminated changeover checklist at each press.' },
+  });
+  assert.equal(sub.data.success, true, JSON.stringify(sub.data));
+  const [row] = await sql('ifqm_test_a', `SELECT current_stage, current_reviewer_id FROM ifqm_test_a.ideas WHERE id = ${sub.data.idea_id}`);
+  assert.equal(row.current_stage, 'department_manager', 'the manager level is not in this line, so it is stepped over');
+  assert.equal(Number(row.current_reviewer_id), Number(dmId));
+
+  const [other] = await sql('ifqm_test_a', "SELECT email FROM ifqm_test_a.users WHERE role = 'manager' AND status = 'active' AND email LIKE 'sb.%' LIMIT 1");
+  if (other) {
+    const t = (await login(other.email, 'SendBack1234', 'orga')).token;
+    const r = await api('POST', '/api/ideas/review-action', { token: t, body: { idea_id: sub.data.idea_id, decision: 'Approved', comment: 'not mine' } });
+    assert.equal(r.status, 403, 'a manager from elsewhere cannot decide it');
+  }
+});

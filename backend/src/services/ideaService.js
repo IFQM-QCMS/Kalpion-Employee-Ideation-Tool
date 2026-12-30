@@ -1578,11 +1578,40 @@ async function resolveActionableStage(db, cfg, startStage, submitterId, opts = {
   const blocked = opts.blocked || await blockedFor(db, people, submitterId, opts);
   const skipped = [];
 
+  /*
+   * How high the author's own reporting line reaches in this chain. A stage BELOW that point
+   * that nobody in the line holds is one the line passes over - an employee who reports
+   * straight to a department manager has no team lead, and when their team lead co-wrote the
+   * idea, that level is gone for this idea. Such a stage is stepped over (rule 4). It used to
+   * fall through to "every holder in the organisation", so any team lead anywhere could decide
+   * an idea from a department they had nothing to do with. The organisation-wide fallback is
+   * kept for stages ABOVE the top of the author's line, where the reporting lines simply stop
+   * short (hierarchy not fully set up) and somebody still has to decide.
+   */
+  const stageIdxOfRole = new Map();
+  approvers.forEach((a, k) => { if (a.role && !stageIdxOfRole.has(a.role)) stageIdxOfRole.set(a.role, k); });
+  let lineTop = -1;
+  {
+    const seen = new Set([Number(submitterId)]);
+    let cur = people.get(Number(submitterId));
+    for (let hop = 0; cur && hop < 50; hop++) {
+      const boss = people.get(Number(cur.manager_id) || 0);
+      if (!boss || seen.has(Number(boss.id))) break;
+      seen.add(Number(boss.id));
+      if (boss.status === 'active' && stageIdxOfRole.has(boss.role)) {
+        lineTop = Math.max(lineTop, stageIdxOfRole.get(boss.role));
+      }
+      cur = boss;
+    }
+  }
+
   for (; i < approvers.length; i++) {
     const { stage, role } = approvers[i];
 
     const own = lineHolderIn(people, submitterId, role, blocked);
     if (own) return { stage, role, assignee: own, holders: [own], skipped, stranded: false, offLine: false };
+
+    if (i < lineTop) { skipped.push(stage); continue; }
 
     const all = [...people.values()]
       .filter((p) => p.role === role && fit(p, blocked))
