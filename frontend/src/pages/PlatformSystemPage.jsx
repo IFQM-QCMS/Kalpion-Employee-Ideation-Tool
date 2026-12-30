@@ -84,7 +84,6 @@ export default function PlatformSystemPage() {
     load();
     timer.current = setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
     return () => clearInterval(timer.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const orgs = useMemo(() => {
